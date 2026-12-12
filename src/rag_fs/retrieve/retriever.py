@@ -15,12 +15,16 @@ def ranks_of(found:list[tuple[str,float]])->dict[str,int]:#chunk->location
     return {chunk_id:place for place,(chunk_id,_) in enumerate(found,start=1)}
 
 class Retriever:
-    def __init__(self,config:RetrievalConfig,index:SearchIndex,vectors=None,embedder=None):
+    def __init__(self,config:RetrievalConfig,index:SearchIndex,vectors=None,embedder=None,reranker=None,texts:dict[str,str]|None=None):
         self.config=config
         self.index=index
         self.vectors=vectors
         self.embedder=embedder
         self.paths=dict(zip(index.keyword.chunk_ids,index.keyword.file_paths))
+        self.reranker=reranker
+        self.texts=texts
+        if config.rerank and reranker is not None and texts is None:
+            raise ValueError("mode is rerank but no texts were given")
 
     def search(self,question:str,mode:str|None=None)->RetrievalResult:
         if mode is None:#default
@@ -62,8 +66,23 @@ class Retriever:
         for chunk_id,score in found:
             hit=Hit(chunk_id=chunk_id,file_path=Path(self.paths[chunk_id]),score=score,bm25_rank=bm25_ranks.get(chunk_id),dense_rank=dense_ranks.get(chunk_id))
             pool.append(hit)
+        final=pool
+        if self.config.rerank and self.reranker is not None:
+            assert self.texts is not None#for pyright warning
+            start=time.perf_counter()
+            texts=[]
+            for hit in pool:
+                chunk_id=hit.chunk_id
+                text=self.texts[chunk_id]
+                texts.append(text)
+            scores=self.reranker.score(greek_question(question,self.index.lookup),texts)#one score per text
+            for hit,score in zip(pool,scores):
+                hit.rerank_score=score
+            ranked=sorted(zip(scores,pool),key=lambda pair:(-pair[0],pair[1].chunk_id))#best score first, chunk_id for tie breaking
+            final=[hit for _,hit in ranked]#the pool keeps its order
+            timings["rerank"]=ms_since(start)
         timings["total"]=ms_since(total_time)
-        return RetrievalResult(question=question,mode=mode,pool=pool,final=pool[:self.config.top_k],timings=timings)#only the best k
+        return RetrievalResult(question=question,mode=mode,pool=pool,final=final[:self.config.top_k],timings=timings)#only the best k
 
 def rank_files(hits:list[Hit])->list[Path]:#chunk to file
     files:list[Path]=[]
