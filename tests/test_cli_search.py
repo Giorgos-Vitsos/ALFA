@@ -43,7 +43,7 @@ def setup(here, chunks=CHUNKS, more="", strategy="content_aware", name="exp.yaml
     folder.mkdir(parents=True, exist_ok=True)
     save_jsonl(chunks, folder / f"chunks-{strategy}.jsonl")
     yaml_file = here / name
-    yaml_file.write_text(f"retrieval:\n  retriever: bm25\ningest:\n  workers: 1\nchunking:\n  strategy: {strategy}\n  chunks_dir: \"{folder.as_posix()}\"\n"
+    yaml_file.write_text(f"retrieval:\n  retriever: bm25\n  rerank: false\ningest:\n  workers: 1\nchunking:\n  strategy: {strategy}\n  chunks_dir: \"{folder.as_posix()}\"\n"
                          f"index:\n  folder: \"{(here / 'out' / 'index').as_posix()}\"\n{more}", encoding="utf-8")
     return yaml_file
 

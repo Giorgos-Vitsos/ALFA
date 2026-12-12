@@ -35,7 +35,7 @@ def ready(here, fake, capsys):
 
 
 def with_retrieval(yaml_file, text):
-    yaml_file.write_text(yaml_file.read_text(encoding="utf-8") + "retrieval:\n" + text, encoding="utf-8")
+    yaml_file.write_text(yaml_file.read_text(encoding="utf-8").replace("retrieval:\n", "retrieval:\n" + text), encoding="utf-8")
     return yaml_file
 
 

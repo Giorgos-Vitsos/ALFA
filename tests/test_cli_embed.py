@@ -93,13 +93,14 @@ def here(tmp_path, monkeypatch):
     return tmp_path
 
 
-def setup(here, chunks=CHUNKS, strategy="content_aware", models=MODELS, index_more="", name="exp.yaml"):
+# retrieval: these tests are not about the reranker, so it is off (its own tests are in test_cli_rerank.py)
+def setup(here, chunks=CHUNKS, strategy="content_aware", models=MODELS, index_more="", name="exp.yaml", retrieval="  rerank: false\n"):
     folder = here / "out" / "chunks"
     folder.mkdir(parents=True, exist_ok=True)
     save_jsonl(chunks, folder / f"chunks-{strategy}.jsonl")
     yaml_file = here / name
     yaml_file.write_text(f"ingest:\n  workers: 1\nchunking:\n  strategy: {strategy}\n  chunks_dir: \"{folder.as_posix()}\"\n"
-                         f"index:\n  folder: \"{(here / 'out' / 'index').as_posix()}\"\n{index_more}{models}", encoding="utf-8")
+                         f"index:\n  folder: \"{(here / 'out' / 'index').as_posix()}\"\n{index_more}{models}" + ("retrieval:\n" + retrieval if retrieval else ""), encoding="utf-8")
     return yaml_file
 
 
