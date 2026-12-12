@@ -80,11 +80,12 @@ class ModelsConfig:
     embedding: str = "BAAI/bge-m3"
     reranker: str = "BAAI/bge-reranker-v2-m3"
     device: str = "auto"
-    batch_size: int = 8
+    batch_size: int = 8#for the embedder
     embedding_max_tokens:int=2048
     reranker_max_tokens:int=1024
+    reranker_batch_size:int=8
     def __post_init__(self):
-        for check in ["batch_size","embedding_max_tokens","reranker_max_tokens"]:
+        for check in ["batch_size","embedding_max_tokens","reranker_max_tokens","reranker_batch_size"]:
             value=getattr(self,check)
             if type(value) is not int or value<1:
                 raise ValueError(f"{check} in yaml should be an integer with value 1 or more")

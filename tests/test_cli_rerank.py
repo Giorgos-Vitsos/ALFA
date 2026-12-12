@@ -162,6 +162,23 @@ def test_reranker_limit_of_the_yaml(here, fake, cross, capsys, monkeypatch):
     assert seen == [256]
 
 
+def test_batch_size_of_the_yaml(here, fake, cross, capsys, monkeypatch):
+    seen = []
+    real = cross.predict
+    monkeypatch.setattr(cross, "predict", lambda self, pairs, batch_size, **kw: (seen.append(batch_size), real(self, pairs, **kw))[1])
+    yaml_file = make(here, capsys, models=MODELS2 + "  reranker_batch_size: 5\n")      # batch_size is 3
+    search(capsys, yaml_file, "retriever")
+    assert seen == [5]
+    assert {call["batch_size"] for call in fake.encoded} == {3}
+
+
+def test_bad_batch_size_loads_nothing(here, fake, cross, capsys):
+    yaml_file = setup(here, models=MODELS2 + "  reranker_batch_size: 0\n", retrieval="")
+    with pytest.raises(ValueError, match="reranker_batch_size"):
+        main(["search", str(yaml_file), "retriever"])
+    assert cross.made == [] and fake.made == []
+
+
 # --- what it prints ---
 
 def test_hybrid_brackets(ready, capsys):

@@ -50,7 +50,7 @@ def make(model=None, **config):
     def loader(name, device):
         seen.append((name, device))
         return model
-    values = {"reranker": "fake/reranker", "device": "auto", "batch_size": 4}
+    values = {"reranker": "fake/reranker", "device": "auto", "reranker_batch_size": 4}
     values.update(config)
     return Reranker(ModelsConfig(**values), loader=loader), model, seen
 
@@ -121,12 +121,26 @@ def test_pairs_are_question_then_text():
 
 
 def test_all_texts_in_one_call_with_the_batch_size():
-    reranker, model, _ = make(batch_size=3)
+    reranker, model, _ = make(reranker_batch_size=3)
     reranker.score("q", [f"t{i}" for i in range(30)])
     assert len(model.calls) == 1
     assert len(model.calls[0]["pairs"]) == 30
     assert model.calls[0]["batch_size"] == 3
     assert model.calls[0]["show_progress_bar"] is False
+
+
+def test_batch_size_default_is_8():
+    reranker, model, _ = make(reranker_batch_size=ModelsConfig().reranker_batch_size)
+    reranker.score("q", ["a"])
+    assert model.calls[0]["batch_size"] == 8
+
+
+@pytest.mark.parametrize("embedding,reranking", [(1, 32), (32, 1), (4, 8)])
+def test_batch_size_is_its_own_setting(embedding, reranking):
+    # batch_size is only for the embedder: the two models need different memory
+    reranker, model, _ = make(batch_size=embedding, reranker_batch_size=reranking)
+    reranker.score("q", ["a", "b"])
+    assert model.calls[0]["batch_size"] == reranking
 
 
 def test_no_texts_no_model_call():

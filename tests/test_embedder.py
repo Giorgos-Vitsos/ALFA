@@ -169,6 +169,12 @@ def test_nan(bad):
 
 # --- the config ---
 
+def test_the_batch_size_of_the_reranker_does_not_touch_the_embedder():
+    embedder, model, _ = make(embedding=JINA, batch_size=3, reranker_batch_size=16)
+    embedder.embed_documents(["abc"])
+    assert model.calls[0]["batch_size"] == 3
+
+
 def test_batch_size_default():
     assert ModelsConfig().batch_size == 8
 

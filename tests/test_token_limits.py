@@ -13,7 +13,7 @@ from test_cli_embed import (CHUNKS, MODELS, embed, encoded_texts, fails, fake, h
                             summary)
 
 JINA = "jinaai/jina-embeddings-v5-text-small-retrieval"
-FIELDS = ["embedding_max_tokens", "reranker_max_tokens"]
+FIELDS = ["embedding_max_tokens", "reranker_max_tokens", "reranker_batch_size"]
 
 
 class FakeModel:
@@ -71,6 +71,8 @@ def test_the_error_names_the_field():
         ModelsConfig(reranker_max_tokens=0)
     with pytest.raises(ValueError, match="embedding_max_tokens"):
         ModelsConfig(embedding_max_tokens=0)
+    with pytest.raises(ValueError, match="reranker_batch_size"):
+        ModelsConfig(reranker_batch_size=0)
 
 
 def test_batch_size_is_still_checked():

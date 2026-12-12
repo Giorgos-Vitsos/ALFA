@@ -21,7 +21,7 @@ class Reranker:
             device=config.device
         self.name=config.reranker
         self.model=loader(config.reranker,device)
-        self.batch_size=config.batch_size
+        self.batch_size=config.reranker_batch_size
         if self.model.max_seq_length is None:
             self.model.max_seq_length=config.reranker_max_tokens
         else:
