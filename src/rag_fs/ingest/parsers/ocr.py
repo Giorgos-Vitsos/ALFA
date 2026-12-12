@@ -106,6 +106,8 @@ def ocr_sample(candidates:list[int])->tuple[list[int],list[int]]:
     return samples,rest
 
 def run_ocr(image,ocr:OCRConfig)->str|None:
+    if ocr.engine=="none":
+        return None
     text_ocr,confidence=ocr_image(image,ocr)
     if confidence<ocr.min_confidence or len(text_ocr.strip())<ocr.min_chars:#ocr is not confident source
         return None
@@ -179,13 +181,18 @@ def tessdata_flag(ocr:OCRConfig)->str:#where tesseract finds its languages
     return ""
 
 def check_ocr(ocr: OCRConfig):
+    if ocr.engine=="none":
+        return
     if not ocr.languages:
         raise ValueError("No OCR language in config")
     if ocr.tessdata_dir:
         path=Path(ocr.tessdata_dir).expanduser()
         if not path.is_dir():
             raise ValueError(f"No OCR data folder with name {path}")
-    installed_lang=pytesseract.get_languages(tessdata_flag(ocr))
+    try:
+        installed_lang=pytesseract.get_languages(tessdata_flag(ocr))
+    except pytesseract.TesseractNotFoundError as error:
+        raise ValueError(f"{ocr.engine} is not installed, install it or set engine to none") from error
     if installed_lang:
         for lang in ocr.languages:
             if lang not in installed_lang:

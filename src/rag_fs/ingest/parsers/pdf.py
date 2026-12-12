@@ -58,6 +58,8 @@ def page_blocks(file)->list[tuple[float,list[tuple[float,float,str,list[list[str
     return pages
 
 def ocr_pages(file,pages:list[list[tuple[str,list[list[str]]|None]]],ocr:OCRConfig)->list[int]:#swaps the blocks of scanned pages with the ocr text
+    if ocr.engine=="none":
+        return []
     candidates=[]#candidates for ocr
     for index,page in enumerate(file.pages()):#we check for ocr inside the pdf page
         if needs_ocr(page,pages[index]):

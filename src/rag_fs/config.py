@@ -41,8 +41,11 @@ class CorpusConfig:
         if type(self.read_archives) is not bool:
             raise ValueError("read_archives in yaml should be type: bool")
 
+OCR_ENGINES=("tesseract","none")
+
 @dataclass(frozen=True)
 class OCRConfig:
+    engine: str="tesseract"
     languages: list[str]=field(default_factory=lambda:[
         "ell","eng"
     ])
@@ -51,6 +54,9 @@ class OCRConfig:
     min_confidence: float=60
     min_chars: int=20
     min_image_size: int=300
+    def __post_init__(self):
+        if self.engine not in OCR_ENGINES:
+            raise ValueError(f"OCRConfig has unknown engine: {self.engine}, allowed are: {OCR_ENGINES}")
 
 @dataclass(frozen=True)
 class IngestConfig:
