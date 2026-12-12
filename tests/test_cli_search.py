@@ -242,11 +242,35 @@ def test_search_n(here, capsys):
     yaml_file = setup(here, [chunk(f"c{i:02}", "same words") for i in range(30)])
     main(["index", str(yaml_file)])
     capsys.readouterr()
-    assert len(search(capsys, yaml_file, "same")[0]) == 10
+    assert len(search(capsys, yaml_file, "same")[0]) == Config().retrieval.top_k == 5
     assert [r[2] for r in search(capsys, yaml_file, "same", "-n", "3")[0]] == ["c00", "c01", "c02"]
     main(["search", "-n", "20", str(yaml_file), "same"])      # not between the yaml and the question: argparse takes the question as empty
     assert len(answers(capsys.readouterr().out)[0]) == 20
     assert len(search(capsys, yaml_file, "same", "-n", "500")[0]) == 30
+
+
+def with_top_k(yaml_file, top_k):
+    text = yaml_file.read_text(encoding="utf-8")
+    yaml_file.write_text(text.replace("retrieval:\n", f"retrieval:\n  top_k: {top_k}\n"), encoding="utf-8")
+
+
+# without -n the yaml decides, with -n the command does (smaller or larger than the yaml)
+@pytest.mark.parametrize("top_k,more,count", [(2, [], 2), (12, [], 12), (40, [], 40), (2, ["-n", "7"], 7), (12, ["-n", "1"], 1)])
+def test_search_top_k_of_the_yaml(here, capsys, monkeypatch, top_k, more, count):
+    yaml_file = setup(here, [chunk(f"c{i:02}", "same words") for i in range(50)])
+    with_top_k(yaml_file, top_k)
+    main(["index", str(yaml_file)])
+    capsys.readouterr()
+    assert len(search(capsys, yaml_file, "same", *more)[0]) == count
+    assert [len(a) for a in answers(ask(capsys, monkeypatch, yaml_file, "same\nwords\n", *more))] == [count, count]
+
+
+# a wrong number in the yaml names the setting, not -n that the user never typed
+@pytest.mark.parametrize("top_k", ["0", "-3", "2.5", "many", "true", "null"])
+def test_search_wrong_top_k_in_the_yaml(ready, capsys, top_k):
+    with_top_k(ready, top_k)
+    error = fails(capsys, "search", ready, "retriever")
+    assert "top_k" in error and "-n" not in error.split("error:")[-1]
 
 
 @pytest.mark.parametrize("question", ["zzzzzz", "!!!", "the"])
@@ -436,7 +460,7 @@ def test_ask_n(here, capsys, monkeypatch):
     yaml_file = setup(here, [chunk(f"c{i:02}", "same words") for i in range(30)])
     main(["index", str(yaml_file)])
     capsys.readouterr()
-    assert [len(a) for a in answers(ask(capsys, monkeypatch, yaml_file, "same\nwords\n"))] == [10, 10]
+    assert [len(a) for a in answers(ask(capsys, monkeypatch, yaml_file, "same\nwords\n"))] == [5, 5]
     assert [len(a) for a in answers(ask(capsys, monkeypatch, yaml_file, "same\nwords\n", "-n", "3"))] == [3, 3]
 
 

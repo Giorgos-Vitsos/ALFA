@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy
 import pymupdf
 import pytesseract
@@ -10,6 +12,10 @@ from rag_fs.ingest.parsers import ocr as ocr_module
 from rag_fs.ingest.parsers import parse_file
 from rag_fs.ingest.parsers.ocr import check_ocr, ocr_image, ocr_sample, read_image
 from rag_fs.ingest.parsers.pages import join_broken_pages
+
+# the models installed with tesseract sometimes lose an accent, so the tests that want the exact text use the best ones
+BEST = OCRConfig(tessdata_dir="~/.local/share/tessdata_best")
+needs_best = pytest.mark.skipif(not Path(BEST.tessdata_dir).expanduser().is_dir(), reason="the best models are not downloaded")
 
 
 # a white picture with the html written on it, like a scanned page
@@ -34,13 +40,14 @@ READ_CASES = {
 
 
 # the text of the picture comes out with its lines and paragraphs, the same every time
+@needs_best
 @pytest.mark.parametrize("html, expected", READ_CASES.values(), ids=READ_CASES.keys())
 def test_ocr_image_reads_the_text(html, expected):
     image = picture(html)
-    text, confidence = ocr_image(image, OCRConfig())
+    text, confidence = ocr_image(image, BEST)
     assert text == expected
     assert confidence >= 80
-    assert ocr_image(image, OCRConfig()) == (text, confidence)
+    assert ocr_image(image, BEST) == (text, confidence)
 
 
 # a picture with nothing on it gives no text and no confidence
@@ -74,7 +81,7 @@ def test_ocr_image_skips_boxes_without_text(monkeypatch):
 
 
 # the default config and the system models are ready to use
-@pytest.mark.parametrize("folder", ["~/.local/share/tessdata_best", ""], ids=["best models", "system models"])
+@pytest.mark.parametrize("folder", [pytest.param(BEST.tessdata_dir, marks=needs_best, id="best models"), pytest.param("", id="system models")])
 def test_check_ocr_accepts_installed_languages(folder):
     check_ocr(OCRConfig(tessdata_dir=folder))
 
@@ -235,6 +242,7 @@ def test_parse_file_turns_photos_like_the_exif_says(tmp_path):
 
 
 # a scanned tiff keeps every page and skips a small one in the middle, a gif keeps only its first frame
+@needs_best
 @pytest.mark.parametrize("name, expected", [
     ("scan.tif", "Οι εργασίες της πρώτης σελίδας\n\nΟι ασκήσεις της δεύτερης σελίδας"),
     ("moving.gif", "Οι εργασίες της πρώτης σελίδας"),
@@ -242,7 +250,7 @@ def test_parse_file_turns_photos_like_the_exif_says(tmp_path):
 def test_parse_file_pictures_with_many_frames(tmp_path, name, expected):
     first, second = picture("Οι εργασίες της πρώτης σελίδας"), picture("Οι ασκήσεις της δεύτερης σελίδας")
     frames = [second] if name.endswith(".gif") else [Image.new("RGB", (100, 100), "white"), second]
-    assert parse_picture(tmp_path, name, first, save_all=True, append_images=frames).raw_text == expected
+    assert parse_picture(tmp_path, name, first, BEST, save_all=True, append_images=frames).raw_text == expected
 
 
 

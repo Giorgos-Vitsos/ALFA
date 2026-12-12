@@ -1,4 +1,5 @@
 import logging
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -21,10 +22,56 @@ def test_empty_yaml_gives_all_defaults(tmp_path):
     assert load_config(yaml_file) == Config()
 
 
-# the example file in configs/ must always load
-def test_example_yaml_is_valid():
-    config = load_config("configs/example.yaml")
-    assert isinstance(config, Config)
+def example_settings(tmp_path):  # example.yaml as if the user removed "# " from every setting
+    lines = []
+    for line in Path("configs/example.yaml").read_text(encoding="utf-8").splitlines():
+        if not line.startswith("##"):
+            lines.append(line.removeprefix("# "))
+    yaml_file = tmp_path / "all.yaml"
+    yaml_file.write_text("\n".join(lines), encoding="utf-8")
+    return load_config(yaml_file)
+
+
+# the example only explains, so as it is it must change nothing
+def test_example_yaml_changes_nothing():
+    assert load_config("configs/example.yaml") == Config()
+
+
+# the values in the example are written by hand, so they must follow config.py
+def test_example_yaml_shows_the_real_defaults(tmp_path):
+    shown, default = example_settings(tmp_path), Config()
+    samples = {"roots", "ignore_dirs", "ignore_globs"}  # these show how to write them, not the default
+    assert shown.seed == default.seed
+    for group in fields(Config):
+        if group.name == "seed":
+            continue
+        for setting in fields(getattr(default, group.name)):
+            if setting.name not in samples:
+                assert getattr(getattr(shown, group.name), setting.name) == getattr(getattr(default, group.name), setting.name), setting.name
+
+
+# add and remove in the example really work
+def test_example_yaml_changes_the_ignore_lists(tmp_path):
+    shown = example_settings(tmp_path).corpus
+    assert "old_backups" in shown.ignore_dirs and ".vscode" not in shown.ignore_dirs and ".git" in shown.ignore_dirs
+    assert "*.bak" in shown.ignore_globs and "*.log" not in shown.ignore_globs and "*.pem" in shown.ignore_globs
+
+
+# a new setting must be explained too
+def test_example_yaml_has_every_setting():
+    text = Path("configs/example.yaml").read_text(encoding="utf-8")
+    for group in fields(Config):
+        assert f"\n# {group.name}:" in text, group.name
+        if group.name == "seed":
+            continue
+        for setting in fields(getattr(Config(), group.name)):
+            assert f"\n#   {setting.name}:" in text or f"also {setting.name}," in text, setting.name
+
+
+# the quick start must load, and the folders it reads must exist
+def test_quickstart_yaml_is_valid():
+    config = load_config("configs/quickstart.yaml")
+    assert config.corpus.roots and all(root.is_dir() for root in config.corpus.roots)
 
 
 # a yaml only changes the values it lists, everything else keeps its default
@@ -100,11 +147,11 @@ def test_ignore_rules_from_yaml(tmp_path):
     assert config.corpus.ignore_sidecars == []
 
 
-# the OCR defaults: Greek and English, the best models, 300 dpi, the D30 quality limits
+# the OCR defaults: Greek and English, the languages installed with tesseract, 300 dpi
 def test_ocr_defaults():
     ocr = Config().ocr
     assert ocr.languages == ["ell", "eng"]
-    assert ocr.tessdata_dir == "~/.local/share/tessdata_best"
+    assert ocr.tessdata_dir == ""  # a folder here would not exist on other computers
     assert (ocr.dpi, ocr.min_confidence, ocr.min_chars, ocr.min_image_size) == (300, 60, 20, 300)
 
 

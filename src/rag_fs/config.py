@@ -49,7 +49,7 @@ class OCRConfig:
     languages: list[str]=field(default_factory=lambda:[
         "ell","eng"
     ])
-    tessdata_dir: str="~/.local/share/tessdata_best"
+    tessdata_dir: str=""#empty means the languages installed with tesseract
     dpi: int=300
     min_confidence: float=60
     min_chars: int=20

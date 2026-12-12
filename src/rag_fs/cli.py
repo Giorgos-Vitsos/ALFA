@@ -46,7 +46,7 @@ def main(argv:list[str]|None=None):
     search_cmd=commands.add_parser("search",help="find the chunks that match a question")
     search_cmd.add_argument("config",type=Path)
     search_cmd.add_argument("question",nargs="*")
-    search_cmd.add_argument("-n",type=int,default=10,help="how many results")
+    search_cmd.add_argument("-n",type=int,default=None,help="how many results, without it top_k of the yaml")
     search_cmd.add_argument("--text",action="store_true",default=False,help="also print the text of each result")
     search_cmd.add_argument("--mode",choices=["bm25","dense","hybrid"],default=None,help="without it, the retriever of the yaml")
     search_cmd.add_argument("--rerank",action=argparse.BooleanOptionalAction,default=None,help="if the answer will use reranking or no, None will use the yaml")
@@ -288,8 +288,14 @@ def run_search(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     question=" ".join(" ".join(args.question).split())#cleans up the question
     if args.question and not question:
         parser.error("give a question")
-    if args.n<1:
-        parser.error("-n should be at least 1")
+    if args.n is not None:
+        top_k=args.n
+        if top_k<1:
+            parser.error("-n should be at least 1")
+    else:
+        top_k=config.retrieval.top_k
+        if type(top_k) is not int or top_k<1:
+            parser.error("retrieval.top_k in yaml should be a whole number, at least 1")
 
     from dataclasses import replace
     from rag_fs.retrieve.retriever import MODES,Retriever
@@ -317,7 +323,7 @@ def run_search(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     vectors,embedder=None,None#bm25 dont need them
     if mode!="bm25":
         vectors,embedder=load_dense(config,parser,vectors_path,source)#load only if needed
-    retrieval=replace(config.retrieval,pool_size=max(config.retrieval.pool_size,args.n),top_k=args.n,rerank=rerank)
+    retrieval=replace(config.retrieval,pool_size=max(config.retrieval.pool_size,top_k),top_k=top_k,rerank=rerank)
     reranker=None
     if rerank:
         reranker=load_reranker(config,parser)
