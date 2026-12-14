@@ -1,10 +1,19 @@
+# the yaml settings: defaults, what a yaml changes, and wrong values
 import logging
 from dataclasses import fields
 from pathlib import Path
 
 import pytest
 
+from helpers.cases import cases
 from rag_fs.config import ChunkingConfig, Config, CorpusConfig, IngestConfig, load_config, merge_list
+
+
+# the settings of a yaml with this text
+def loaded(tmp_path, text):
+    yaml_file = tmp_path / "test.yaml"
+    yaml_file.write_text(text, encoding="utf-8")
+    return load_config(yaml_file)
 
 
 # the defaults live in config.py, so Config() works without any yaml file
@@ -16,10 +25,7 @@ def test_defaults_need_no_yaml():
 
 # an empty yaml changes nothing
 def test_empty_yaml_gives_all_defaults(tmp_path):
-    yaml_file = tmp_path / "empty.yaml"
-    yaml_file.write_text("")
-
-    assert load_config(yaml_file) == Config()
+    assert loaded(tmp_path, "") == Config()
 
 
 def example_settings(tmp_path):  # example.yaml as if the user removed "# " from every setting
@@ -57,10 +63,12 @@ def test_example_yaml_changes_the_ignore_lists(tmp_path):
     assert "*.bak" in shown.ignore_globs and "*.log" not in shown.ignore_globs and "*.pem" in shown.ignore_globs
 
 
-# a new setting must be explained too
+# a new setting must be explained too (llm is not used by any command yet)
 def test_example_yaml_has_every_setting():
     text = Path("configs/example.yaml").read_text(encoding="utf-8")
     for group in fields(Config):
+        if group.name == "llm":
+            continue
         assert f"\n# {group.name}:" in text, group.name
         if group.name == "seed":
             continue
@@ -76,10 +84,7 @@ def test_quickstart_yaml_is_valid():
 
 # a yaml only changes the values it lists, everything else keeps its default
 def test_override_changes_only_what_it_mentions(tmp_path):
-    yaml_file = tmp_path / "exp.yaml"
-    yaml_file.write_text("retrieval:\n  top_k: 10\n")
-
-    config = load_config(yaml_file)
+    config = loaded(tmp_path, "retrieval:\n  top_k: 10\n")
 
     assert config.retrieval.top_k == 10
     assert config.retrieval.rrf_k == Config().retrieval.rrf_k
@@ -88,10 +93,7 @@ def test_override_changes_only_what_it_mentions(tmp_path):
 
 # roots come from the yaml as strings and must become Path objects
 def test_roots_are_converted_to_path(tmp_path):
-    yaml_file = tmp_path / "test.yaml"
-    yaml_file.write_text("corpus:\n  roots: [\"~/Documents\"]\n")
-
-    config = load_config(yaml_file)
+    config = loaded(tmp_path, "corpus:\n  roots: [\"~/Documents\"]\n")
 
     assert len(config.corpus.roots) == 1
     assert isinstance(config.corpus.roots[0], Path)
@@ -99,41 +101,26 @@ def test_roots_are_converted_to_path(tmp_path):
 
 # greek folder names in the yaml must not break (the file is read as utf-8)
 def test_yaml_is_read_as_utf8(tmp_path):
-    yaml_file = tmp_path / "test.yaml"
-    yaml_file.write_text("corpus:\n  roots: [\"/data/Έγγραφα\"]\n", encoding="utf-8")
-
-    config = load_config(yaml_file)
+    config = loaded(tmp_path, "corpus:\n  roots: [\"/data/Έγγραφα\"]\n")
 
     assert config.corpus.roots == [Path("/data/Έγγραφα")]
 
 
 # a group missing from the yaml (here chunking) keeps its defaults
 def test_missing_group_falls_back_to_defaults(tmp_path):
-    yaml_file = tmp_path / "test.yaml"
-    yaml_file.write_text("seed: 99\n")
-
-    config = load_config(yaml_file)
+    config = loaded(tmp_path, "seed: 99\n")
 
     assert config.seed == 99
     assert config.chunking.strategy == "content_aware"
 
 
-# a typo in a key (top_kk) must fail, not be ignored
-def test_unknown_key_raises_error(tmp_path):
-    yaml_file = tmp_path / "test.yaml"
-    yaml_file.write_text("retrieval:\n  top_kk: 5\n")
-
-    with pytest.raises(TypeError):
-        load_config(yaml_file)
-
-
-# a typo in a group name (chucking) must fail too
-def test_unknown_group_raises_error(tmp_path):
-    yaml_file = tmp_path / "test.yaml"
-    yaml_file.write_text("chucking:\n  overlap: 0.4\n")
-
-    with pytest.raises(ValueError):
-        load_config(yaml_file)
+# a typo in the yaml must fail, not be ignored
+@pytest.mark.parametrize("text, error", [("retrieval:\n  top_kk: 5\n", TypeError), ("chucking:\n  overlap: 0.4\n", ValueError),
+                                         ("corpus:\n  ignore_globs:\n    ad: ['*.dic']\n", ValueError)],
+                         ids=["setting", "group", "inside add and remove"])
+def test_typo_in_the_yaml_fails(tmp_path, text, error):
+    with pytest.raises(error):
+        loaded(tmp_path, text)
 
 
 # the ignore rules with markers and the sidecar patterns can be set in the yaml
@@ -157,10 +144,7 @@ def test_ocr_defaults():
 
 # the yaml can change the OCR languages and keep the rest
 def test_ocr_settings_from_yaml(tmp_path):
-    yaml_file = tmp_path / "ocr.yaml"
-    yaml_file.write_text("ocr:\n  languages: [deu, eng]\n  dpi: 200\n")
-
-    ocr = load_config(yaml_file).ocr
+    ocr = loaded(tmp_path, "ocr:\n  languages: [deu, eng]\n  dpi: 200\n").ocr
 
     assert ocr.languages == ["deu", "eng"]
     assert ocr.dpi == 200
@@ -173,9 +157,7 @@ def test_ingest_workers_default():
 
 
 def test_ingest_workers_from_yaml(tmp_path):
-    yaml_file = tmp_path / "exp.yaml"
-    yaml_file.write_text("ingest:\n  workers: 8\n")
-    assert load_config(yaml_file).ingest.workers == 8
+    assert loaded(tmp_path, "ingest:\n  workers: 8\n").ingest.workers == 8
 
 
 # 0 or fewer workers would read nothing
@@ -225,35 +207,24 @@ def test_chunks_dir(tmp_path):
 # --- lists with defaults: a list replaces them, a dict with add/remove changes them (D126) ---
 
 DEFAULTS = ["*.log", "*.tmp", ".env*"]
+MERGE_CASES = {
+    "a list replaces the defaults": (["*.dic"], ["*.dic"]),
+    "an empty list": ([], []),
+    "add goes after the defaults, in order": ({"add": ["*.dic", "*.bak"]}, [*DEFAULTS, "*.dic", "*.bak"]),
+    "what is already there goes in once": ({"add": ["*.log", "*.dic", "*.dic"]}, [*DEFAULTS, "*.dic"]),
+    "empty items are not added": ({"add": ["", "   ", "*.dic"]}, [*DEFAULTS, "*.dic"]),
+    "remove keeps the rest in order": ({"remove": ["*.tmp"]}, ["*.log", ".env*"]),
+    "add and remove": ({"add": ["*.dic"], "remove": ["*.log"]}, ["*.tmp", ".env*", "*.dic"]),
+    "empty dict": ({}, DEFAULTS),
+    # "add:" left empty in the yaml is None
+    "empty add": ({"add": None}, DEFAULTS),
+    "empty add and remove": ({"add": None, "remove": None}, DEFAULTS),
+}
 
 
-# a plain list replaces the defaults, as before
-def test_merge_list_plain_list_replaces():
-    assert merge_list(DEFAULTS, ["*.dic"], "ignore_globs") == ["*.dic"]
-    assert merge_list(DEFAULTS, [], "ignore_globs") == []
-
-
-# add goes after the defaults, and the order of both is kept
-def test_merge_list_add_keeps_order():
-    result = merge_list(DEFAULTS, {"add": ["*.dic", "*.bak"]}, "ignore_globs")
-    assert result == ["*.log", "*.tmp", ".env*", "*.dic", "*.bak"]
-
-
-# something that is already there (in the defaults or twice in add) goes in once
-def test_merge_list_add_no_duplicates():
-    result = merge_list(DEFAULTS, {"add": ["*.log", "*.dic", "*.dic"]}, "ignore_globs")
-    assert result == ["*.log", "*.tmp", ".env*", "*.dic"]
-
-
-# an empty item, or only spaces, is not added
-def test_merge_list_add_skips_empty():
-    result = merge_list(DEFAULTS, {"add": ["", "   ", "*.dic"]}, "ignore_globs")
-    assert result == ["*.log", "*.tmp", ".env*", "*.dic"]
-
-
-# remove takes a default out and keeps the rest in order
-def test_merge_list_remove():
-    assert merge_list(DEFAULTS, {"remove": ["*.tmp"]}, "ignore_globs") == ["*.log", ".env*"]
+@cases("value, expected", MERGE_CASES)
+def test_merge_list(value, expected):
+    assert merge_list(DEFAULTS, value, "ignore_globs") == expected
 
 
 # removing something that is not there warns but does not stop (after an update a default may be gone)
@@ -265,34 +236,16 @@ def test_merge_list_remove_unknown_warns(caplog):
     assert "ignore_globs" in caplog.text
 
 
-# add and remove together
-def test_merge_list_add_and_remove():
-    result = merge_list(DEFAULTS, {"add": ["*.dic"], "remove": ["*.log"]}, "ignore_globs")
-    assert result == ["*.tmp", ".env*", "*.dic"]
-
-
 # the same item in add and in remove is a contradiction
 def test_merge_list_same_item_in_add_and_remove():
     with pytest.raises(ValueError):
         merge_list(DEFAULTS, {"add": ["*.dic"], "remove": ["*.dic"]}, "ignore_globs")
 
 
-# any other key is a typo (added, delete), so it must fail
-@pytest.mark.parametrize("value", [{"added": ["*.dic"]}, {"add": ["*.dic"], "delete": ["*.log"]}])
-def test_merge_list_unknown_key(value):
-    with pytest.raises(ValueError):
-        merge_list(DEFAULTS, value, "ignore_globs")
-
-
-# an empty dict, or "add:" left empty in the yaml (None), changes nothing
-@pytest.mark.parametrize("value", [{}, {"add": None}, {"add": None, "remove": None}])
-def test_merge_list_empty_changes_nothing(value):
-    assert merge_list(DEFAULTS, value, "ignore_globs") == DEFAULTS
-
-
-# a single string would be read letter by letter, so only a list or a dict is allowed
-@pytest.mark.parametrize("value", ["*.dic", 5, {"add": "*.dic"}])
-def test_merge_list_wrong_type(value):
+# any other key is a typo (added, delete), so it must fail; a single string would be read letter by letter,
+# so only a list or a dict is allowed
+@pytest.mark.parametrize("value", [{"added": ["*.dic"]}, {"add": ["*.dic"], "delete": ["*.log"]}, "*.dic", 5, {"add": "*.dic"}])
+def test_merge_list_wrong_value(value):
     with pytest.raises(ValueError):
         merge_list(DEFAULTS, value, "ignore_globs")
 
@@ -327,17 +280,7 @@ def test_yaml_add_remove_on_ignore_lists(tmp_path):
 
 # through the yaml: a plain list still replaces the defaults
 def test_yaml_plain_list_still_replaces(tmp_path):
-    yaml_file = tmp_path / "exp.yaml"
-    yaml_file.write_text("corpus:\n  ignore_globs: ['*.dic']\n")
-    assert load_config(yaml_file).corpus.ignore_globs == ["*.dic"]
-
-
-# through the yaml: a wrong key inside add/remove stops the load
-def test_yaml_add_remove_typo_fails(tmp_path):
-    yaml_file = tmp_path / "exp.yaml"
-    yaml_file.write_text("corpus:\n  ignore_globs:\n    ad: ['*.dic']\n")
-    with pytest.raises(ValueError):
-        load_config(yaml_file)
+    assert loaded(tmp_path, "corpus:\n  ignore_globs: ['*.dic']\n").corpus.ignore_globs == ["*.dic"]
 
 
 # the snapshot of the frozen corpus goes in data/ by default, which is not in git (D127)

@@ -1,10 +1,7 @@
+# documents and chunks saved and loaded as json lines
 from pathlib import Path
 
-import pytest
-
-from rag_fs.models import (
-    Chunk, Document, GoldSpan, Query, load_jsonl, save_jsonl,
-)
+from rag_fs.models import Chunk, Document, GoldSpan, Query, load_jsonl, save_jsonl
 
 
 # a query with two gold spans is saved to jsonl and loaded back exactly the same
@@ -61,4 +58,3 @@ def test_saved_file_keeps_greek_readable(tmp_path):
     save_jsonl([doc], file)
 
     assert "Γεια" in file.read_text(encoding="utf-8")
-
