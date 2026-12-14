@@ -52,8 +52,8 @@ ALFA stands on the shoulders of giants:
 ```bash
 sudo apt install python3-venv tesseract-ocr tesseract-ocr-ell libarchive-dev
 
-git clone https://github.com/Giorgos-Vitsos/RAG-Over-File-System.git
-cd RAG-Over-File-System
+git clone https://github.com/Giorgos-Vitsos/ALFA.git
+cd ALFA
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
