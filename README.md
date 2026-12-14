@@ -36,7 +36,7 @@ The key features are:
 
 ## Requirements
 
-- Linux, or Windows with WSL2. Tested on Ubuntu 24.04 with Python 3.12.
+- Linux, or Windows with WSL2. Python 3.12 or newer. Tested on Ubuntu 24.04 with Python 3.12.
 - [Tesseract](https://github.com/tesseract-ocr/tesseract), only for scanned pages and images.
 - An NVIDIA graphics card, only if you want the reranker to be fast.
 
@@ -67,7 +67,7 @@ The libraries need about 8 GB of disk, mostly PyTorch with CUDA. In every new te
 Run this before the last command, to get the much smaller CPU version of PyTorch:
 
 ```bash
-pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
 ```
 
 </details>
