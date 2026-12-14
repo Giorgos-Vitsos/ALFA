@@ -1,8 +1,113 @@
-#A yaml file will help with recreating tests for the paper.
-#In the yaml add only the settings you want to change
-#otherwise it will use the defaults from config.py
-#example below:
+## How the settings work
+##
+## The program never opens a yaml file by itself for now, you give it in every command:
+##   alfa ingest my.yaml
+##
+## Every setting already has a default and you can see them in src/rag_fs/config.py.
+## A yaml has only what you want to change the rest take the default values.
+## This file changes nothing, it just shows every setting and explains it.
+##
+## To make your own:
+##   1. copy this file or make a new yaml, for example to configs/my.yaml
+##   2. write the settings you want to change or remove the "# " in front
+##      of a setting AND in front of the name of its group
+##   3. keep the spaces, they show which group a setting belongs to
+##
+## A name that does not exist stops the program, so a typing mistake does not stay hidden.
+## For a small ready to run example see quickstart.yaml.
+##
+## What to run again after a change:
+##   corpus                                           ingest, chunk, index, embed
+##   ocr                                              the same, with: ingest my.yaml --rebuild
+##   chunking                                         chunk, index, embed
+##   models.embedding,models.embedding_max_tokens     embed
+##   a path (folder, cache...)                        the command that writes it and the ones after it
+##   everything else                                  nothing
+##
+## Common changes:
+##   no graphics card                 rerank: false (in retrieval)
+##   only words, no models at all     retriever: bm25 and rerank: false (in retrieval)
+##   no tesseract                     engine: none (in ocr)
 
-#chunking:
-# overlap: 0.4
-# narrative_words: 200
+
+## -- Which files are read --
+
+# corpus:
+#   roots: ["~/Documents", "~/Projects"]                     # the folders to search in
+#   read_archives: true                                      # false: skip zip, rar, 7z, tar, etc.
+#   max_file_size_mb: 50                                     # bigger files are skipped
+## Files and folders to skip. "add" and "remove" change the default list, a plain list replaces it.
+#   ignore_dirs: {add: ["old_backups"], remove: [".vscode"]} # ignores specific directories
+#   ignore_globs: {add: ["*.bak"], remove: ["*.log"]}        # ignores file types
+#   ignore_sidecars: ["*.meta"]                              # skipped only when the file they describe is next to them
+#   max_archive_size_mb: 2048                                # bigger archives are skipped, and opening one stops at this size
+#   max_archive_depth: 4                                     # how many archives inside each other are opened
+#   follow_symlinks: false                                   # true: also follows links to other files and folders
+## There is also ignore_dirs_with, for folders that programs make. See config.py for more info.
+
+
+## -- Images and scanned pages --
+
+# ocr:
+#   engine: tesseract                      # none: they are not read
+#   languages: ["ell", "eng"]              # names of tesseract, see them with: tesseract --list-langs
+#   tessdata_dir: ""                       # "" for the languages installed with tesseract, or a folder with others
+#   min_confidence: 60                     # 0 to 100, text that tesseract is less sure about is thrown away
+#   min_chars: 20                          # less found text than this is thrown away
+#   min_image_size: 300                    # smaller images (in pixels), are not read
+#   dpi: 300                               # how big a scanned page is drawn before it is read
+
+
+## -- Cutting the text into chunks --
+
+# chunking:
+#   strategy: content_aware                # by structure. naive: equal pieces
+#   narrative_words: 400                   # max words in a chunk
+#   overlap: 0.2                           # how much of a chunk is repeated in the next one, 0.2 is 20%
+#   tabular_rows: 20                       # the most rows of a table in a chunk
+#   grammars: data/grammars                # where the grammars for source code are kept
+#   chunks_dir: data/chunks                # where to save the chunks
+
+
+## -- The models --
+
+## You can use any model but you need to download it first
+
+# models:
+#   embedding: BAAI/bge-m3                 # turns text into vectors
+#   reranker: BAAI/bge-reranker-v2-m3      # reads the best chunks again and orders them
+#   device: auto                           # auto, cuda or cpu
+#   batch_size: 8                          # texts together in the embedding model, less needs less memory
+#   reranker_batch_size: 8                 # same as above for reranker
+#   embedding_max_tokens: 2048             # longer texts are cut, less is faster
+#   reranker_max_tokens: 1024              # same as above for reranker
+
+
+## -- Searching --
+
+## For testing these can also be changed with --mode, --no-rerank and -n
+
+# retrieval:
+#   retriever: hybrid                      # bm25 (words), dense (meaning) or hybrid (both)
+#   rerank: true                           # false: much faster, needed without a graphics card
+#   pool_size: 30                          # how many chunks the reranker reads
+#   top_k: 5                               # how many results you get
+#   rrf_k: 60                              # how hybrid mixes the two lists
+
+
+## -- Saving --
+
+# ingest:
+#   workers: 2                             # files read at the same time, more needs more memory
+#   cache: data/cache.db                   # files that did not change are not read again
+#   documents: data/documents.jsonl        # the text of all your files, chunk reads it from here
+#   snapshot: data/corpus_manifest.json    # written by freeze so we know if files changed
+
+# index:
+#   folder: data/index                     # where the indexes for searching are written
+#   vector_cache: data/vectors.db          # keeps the vectors, so the same text is not computed again
+#   query_log: data/queries.txt            # keeps the questions you ask, "" to keep none
+
+## -- Random (for experiments) --
+
+# seed: 14

@@ -16,7 +16,7 @@ STATUSES=["ok","ocr","empty","failed","unsupported"]
 
 def main(argv:list[str]|None=None):
     show_warnings()
-    parser=argparse.ArgumentParser(description="RAG over a local file system")
+    parser=argparse.ArgumentParser(description="ALFA: Ask Local Files Anything")
     commands=parser.add_subparsers(dest="command",required=True)
     scan_cmd=commands.add_parser("scan",help="report what the file scanner finds")
     scan_cmd.add_argument("roots",nargs="+",type=Path)

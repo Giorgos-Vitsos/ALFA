@@ -1,10 +1,13 @@
 [build-system]                     
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "rag-fs"                    
 version = "0.1.0"
+description = "ALFA: Ask Local Files Anything"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"          
 dependencies = [
     "pymupdf",
@@ -12,7 +15,6 @@ dependencies = [
     "python-pptx",               
     "openpyxl",
     "odfpy",
-    "ebooklib",
     "beautifulsoup4",
     "markdown-it-py",
     "lxml",
@@ -20,16 +22,16 @@ dependencies = [
     "Pillow",
     "tree-sitter-language-pack",
     "pyyaml",
-    "platformdirs",
     "numpy",
     "scipy",
     "sentence-transformers",
-    "chromadb",
-    "rank_bm25",
     "charset-normalizer",
     "xlrd",
     "libarchive-c"
 ]
+
+[project.scripts]
+alfa = "rag_fs.cli:main"   # the command of the terminal
 
 [project.optional-dependencies]     # optional groups: pip install -e ".[research]"
 research = [ "statsmodels","ragas" ]
@@ -41,6 +43,9 @@ include = ["rag_fs*"]               # which folders are your code (so tests/ and
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]               # where pytest looks for tests
+pythonpath = ["tests"]              # so that the tests find tests/helpers
+filterwarnings = ["ignore:This process .* is multi-threaded:DeprecationWarning"]  # the tests start workers with fork
 
 [tool.pyright]
 typeCheckingMode= "basic"
+extraPaths = ["tests"]

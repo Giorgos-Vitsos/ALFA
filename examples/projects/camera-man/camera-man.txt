@@ -1,0 +1,86 @@
+Camera-Man Project
+
+Author: Giorgos Vitsos
+
+Project Description
+
+This project implements a dynamic and interactive camera system in a 3D
+environment using the pyECSS (Entity-Component-System) and pyGLV (OpenGL
+Wrapper) frameworks.
+
+It renders a textured 3D Earth model and allows the user to switch
+between smooth Bezier curve paths and circular Orbit paths, while
+continuously focusing on a selected target point.
+
+Project Architecture
+
+1) cameraman_example.py — Scene Builder
+
+This file is the entry point of the application and is responsible for
+constructing the 3D world and managing the rendering pipeline.
+
+Responsibilities: - Scene Graph Initialization (Root → Sphere
+hierarchy) - Procedural Sphere Geometry (vertices, indices, UVs using
+pi, sin, cos) - Texture Management (earth.jpg loading and binding) -
+Render Loop handling and delegation to camera logic
+
+2) cameraman_logic.py — Camera Controller
+
+This module handles: - User input - GUI rendering (imgui) - Path
+generation - Camera mathematics - Shader uniform updates
+
+GUI System
+
+-   Welcome Screen
+-   Main Options Panel (mode selection, reset, speed control)
+-   Bezier Editor (add/remove/edit control points)
+-   Orbit Editor (adjust diameter and resolution)
+
+Path Generation Algorithms
+
+Bezier Curves: - Implemented using De Casteljau’s algorithm - Recursive
+linear interpolation - Supports arbitrary 3D control points
+
+Orbit Paths: - Parametric circle equations: x = r * cos(theta) z = r *
+sin(theta) - Generates closed circular path around target
+
+Camera Mathematics
+
+-   Time-based interpolation between path points
+-   View Matrix recalculated using util.lookat()
+-   Shader uniforms updated: model, View, Proj
+
+Features
+
+-   Dual camera modes (Bezier & Orbit)
+-   Interactive GUI controls
+-   Smooth animation
+-   Procedural textured sphere
+-   Hot-reset functionality
+-   Modular reusable design
+
+Requirements
+
+Python 3.8+
+
+Dependencies: - numpy - imgui - Elements (pyECSS & pyGLV)
+
+Assets: - earth.jpg must exist in TEXTURE_DIR
+
+Integration Example
+
+import cameraman_logic as cam
+
+cam.set_target([0.0, 0.0, 0.0]) cam.set_cam_pos([0.0, 0.0, 10.0])
+
+while running: running = scene.render()
+cam.run_camera(my_object_transform, my_shader)
+scene.world.traverse_visit(renderUpdate, scene.world.root)
+scene.render_post()
+
+Design Philosophy
+
+-   Separation of concerns
+-   Mathematical correctness
+-   Modularity and extensibility
+-   Real-time interactivity

@@ -1,0 +1,31 @@
+# A small run on the examples see at readme for more info.
+
+corpus:
+  roots: ["examples"]
+
+ocr:
+  engine: tesseract           
+  languages: ["ell", "eng"]
+  tessdata_dir: ""              
+
+models:
+  embedding: jinaai/jina-embeddings-v5-text-small-retrieval
+  reranker: Qwen/Qwen3-Reranker-0.6B
+  device: auto                  
+
+retrieval:
+  retriever: hybrid            
+  rerank: true
+
+ingest:
+  cache: data/quickstart/cache.db
+  documents: data/quickstart/documents.jsonl
+  snapshot: data/quickstart/manifest.json
+
+chunking:
+  chunks_dir: data/quickstart/chunks
+
+index:
+  folder: data/quickstart/index
+  vector_cache: data/quickstart/vectors.db
+  query_log: ""

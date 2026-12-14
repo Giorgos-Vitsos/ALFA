@@ -1,6 +1,11 @@
 # warnings go to the terminal as plain messages
 import logging
+import os
+import subprocess
 import sys
+import tomllib
+from importlib import import_module
+from pathlib import Path
 
 import pytest
 
@@ -60,3 +65,46 @@ def test_cli_shows_warnings_the_same_way(clean_root, capsys):
     capsys.readouterr()
     logging.getLogger("rag_fs.ingest.parsers").warning("w")
     assert capsys.readouterr().err == "\r\033[Kw\n"
+
+
+# --- the messages of the model libraries (loading bars, notes) do not fill the terminal ---
+
+LIBRARY_MESSAGES = """
+import logging
+from rag_fs.logs import show_warnings
+show_warnings()
+from transformers.utils import logging as hf
+from tqdm import tqdm
+hf.get_logger("transformers.modeling_utils").warning("a note of transformers")
+logging.getLogger("sentence_transformers.base").warning("a note of sentence_transformers")
+list(hf.tqdm(range(3), desc="Loading weights"))
+list(tqdm(range(3), desc="Loading shards"))
+logging.getLogger("sentence_transformers.base").error("a real error")
+logging.getLogger("rag_fs.index").warning("a warning of ours")
+"""
+
+
+# what the libraries print in a new process that starts like the command line
+def library_messages(**env):
+    clean = {k: v for k, v in os.environ.items() if k not in ("TRANSFORMERS_VERBOSITY", "TQDM_DISABLE")}
+    return subprocess.run([sys.executable, "-c", LIBRARY_MESSAGES], env={**clean, **env}, capture_output=True, check=True).stderr.decode()
+
+
+# errors and our own warnings are still shown
+def test_notes_and_bars_of_the_libraries_are_hidden():
+    assert library_messages() == "\r\033[Ka real error\n\r\033[Ka warning of ours\n"
+
+
+# someone who looks for a problem can have them back
+def test_the_bars_come_back_if_asked():
+    shown = library_messages(TQDM_DISABLE="", TRANSFORMERS_VERBOSITY="warning")
+    assert "Loading shards" in shown and "a note of transformers" in shown
+
+
+# --- the command "alfa" ---
+
+# the command of pyproject.toml is the command line
+def test_alfa_is_the_command_line():
+    scripts = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+    module, name = scripts["alfa"].split(":")
+    assert getattr(import_module(module), name) is import_module("rag_fs.cli").main
