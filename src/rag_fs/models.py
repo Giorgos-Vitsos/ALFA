@@ -54,6 +54,14 @@ class Hit:
     rerank_score:float|None=None
 
 @dataclass
+class Source:
+    number:int#the refernce num
+    file_path:Path
+    char_start:int
+    char_end:int
+    text:str
+
+@dataclass
 class RetrievalResult:
     question:str
     mode:str

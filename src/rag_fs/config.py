@@ -112,6 +112,17 @@ class LLMConfig:
     api_key_env: str = ""
 
 @dataclass(frozen=True)
+class ContextConfig:
+    margin:int=300
+    whole_file:int=2000
+    max_chars:int=12000
+    def __post_init__(self):
+        for name,least in [("margin",0),("whole_file",0),("max_chars",1)]:
+            value=getattr(self,name)
+            if type(value) is not int or value<least:
+                raise ValueError(f"{name} in context should be an integer with value {least} or more")
+
+@dataclass(frozen=True)
 class IndexConfig:
     folder:str="data/index"
     query_log:str="data/queries.txt"
@@ -125,6 +136,7 @@ class Config:
     models: ModelsConfig = field(default_factory=ModelsConfig)
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
+    context: ContextConfig=field(default_factory=ContextConfig)
     ocr: OCRConfig= field(default_factory=OCRConfig)
     ingest: IngestConfig=field(default_factory=IngestConfig)
     index: IndexConfig=field(default_factory=IndexConfig)
@@ -165,7 +177,7 @@ def merge_list(defaults:list[str],value,name:str)->list[str]:
 def load_config(path: str | Path)->Config:
     with open(path,encoding="utf-8") as f:
         data=yaml.safe_load(f) or {}
-    allowed=["seed","corpus","chunking","models","retrieval","llm","ocr","ingest","index"]
+    allowed=["seed","corpus","chunking","models","retrieval","llm","context","ocr","ingest","index"]
     for key in data:
         if key not in allowed:
             raise ValueError(f"unknown config section {key}")
@@ -186,6 +198,7 @@ def load_config(path: str | Path)->Config:
         models=ModelsConfig(**data.get("models",{})),
         retrieval=RetrievalConfig(**data.get("retrieval",{})),
         llm=LLMConfig(**data.get("llm",{})),
+        context=ContextConfig(**data.get("context",{})),
         ocr=OCRConfig(**data.get("ocr",{})),
         ingest=IngestConfig(**data.get("ingest",{})),
         index=IndexConfig(**data.get("index",{}))
