@@ -63,12 +63,10 @@ def test_example_yaml_changes_the_ignore_lists(tmp_path):
     assert "*.bak" in shown.ignore_globs and "*.log" not in shown.ignore_globs and "*.pem" in shown.ignore_globs
 
 
-# a new setting must be explained too (llm and context are not used by any command yet)
+# a new setting must be explained too
 def test_example_yaml_has_every_setting():
     text = Path("configs/example.yaml").read_text(encoding="utf-8")
     for group in fields(Config):
-        if group.name in ("llm", "context"):
-            continue
         assert f"\n# {group.name}:" in text, group.name
         if group.name == "seed":
             continue

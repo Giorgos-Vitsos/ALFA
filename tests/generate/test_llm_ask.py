@@ -4,65 +4,21 @@ The LLM runs in another program (Ollama, LM Studio, llama.cpp or an online servi
 same way: a POST to <base_url>/chat/completions. Here a small fake server takes its place, so the tests need no
 model and no internet.
 """
-import json
 import socket
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from helpers.cases import cases
+from helpers.llm_server import ANSWER
 from rag_fs.config import LLMConfig
 from rag_fs.generate.llm import LLMError, ask
 
 MESSAGES = [{"role": "system", "content": "rules"}, {"role": "user", "content": "Question: πόσο ήταν το ρεύμα;"}]
-ANSWER = [
-    b'data: {"choices": [{"delta": {"content": "71,2 "}, "finish_reason": null}]}\n\n',
-    'data: {"choices": [{"delta": {"content": "€ [1]"}, "finish_reason": "stop"}]}\n\n'.encode(),
-    b"data: [DONE]\n\n",
-]
-
-
-class FakeServer(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(self):
-        super().__init__(("127.0.0.1", 0), Handler)  # 0: any port that is free
-        self.url = f"http://127.0.0.1:{self.server_address[1]}/v1"
-        self.requests = []  # (path, headers, body) of every request
-        self.status = 200
-        self.lines = ANSWER
-        self.wait_before_last = threading.Event()  # the last line is sent after this is set
-        self.wait_before_last.set()
-
-
-class Handler(BaseHTTPRequestHandler):
-    server: FakeServer
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        self.server.requests.append((self.path, self.headers, json.loads(body)))
-        self.send_response(self.server.status)
-        self.end_headers()
-        for line in self.server.lines[:-1]:
-            self.wfile.write(line)
-        self.server.wait_before_last.wait(10)
-        self.wfile.write(self.server.lines[-1])
-
-    def log_message(self, *args):
-        pass
 
 
 @pytest.fixture
-def server():
-    server = FakeServer()
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
-    thread.start()
-    yield server
-    server.wait_before_last.set()
-    server.shutdown()
-    thread.join()
-    server.server_close()
+def server(llm_server):
+    return llm_server
 
 
 def settings(server, **changes):

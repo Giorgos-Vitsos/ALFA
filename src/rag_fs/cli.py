@@ -50,6 +50,9 @@ def main(argv:list[str]|None=None):
     search_cmd.add_argument("--text",action="store_true",default=False,help="also print the text of each result")
     search_cmd.add_argument("--mode",choices=["bm25","dense","hybrid"],default=None,help="without it, the retriever of the yaml")
     search_cmd.add_argument("--rerank",action=argparse.BooleanOptionalAction,default=None,help="if the answer will use reranking or no, None will use the yaml")
+    ask_cmd=commands.add_parser("ask",help="answer a question from your files, with the sources")
+    ask_cmd.add_argument("config",type=Path)
+    ask_cmd.add_argument("question",nargs="*")
 
     args=parser.parse_args(argv)
     if args.command=="scan":
@@ -70,6 +73,8 @@ def main(argv:list[str]|None=None):
         run_embed(args,parser)
     elif args.command=="search":
         run_search(args,parser)
+    elif args.command=="ask":
+        run_ask(args,parser)
 
 def run_show(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     from rag_fs.ingest.quality import quality_reasons
@@ -296,42 +301,11 @@ def run_search(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
         top_k=config.retrieval.top_k
         if type(top_k) is not int or top_k<1:
             parser.error("retrieval.top_k in yaml should be a whole number, at least 1")
-
-    from dataclasses import replace
-    from rag_fs.retrieve.retriever import MODES,Retriever
-
-    if args.mode is not None:
-        mode=args.mode
-    else:
-        mode=config.retrieval.retriever
-    if args.rerank is not None:
-        rerank=args.rerank
-    else:
-        rerank=config.retrieval.rerank
-    if mode not in MODES:
-        parser.error(f"unknown mode {mode} in retrieval.retriever, use one of {', '.join(MODES)}")
-    chunks_path,index_path=find_paths(config,parser)
-    vectors_path=vectors_path_helper(config)
-    if mode!="bm25" and not vectors_path.is_file():#cant find vectors so we error before loading to save time
-        parser.error(f"file {vectors_path} cannot be found, try run embed first")
     start=time.perf_counter()
-    source=file_sha256(chunks_path)
-    try:
-        index=SearchIndex.load(index_path,source)
-    except (FileNotFoundError,ValueError) as e:
-        parser.error(str(e))
-    vectors,embedder=None,None#bm25 dont need them
-    if mode!="bm25":
-        vectors,embedder=load_dense(config,parser,vectors_path,source)#load only if needed
-    retrieval=replace(config.retrieval,pool_size=max(config.retrieval.pool_size,top_k),top_k=top_k,rerank=rerank)
-    reranker=None
-    if rerank:
-        reranker=load_reranker(config,parser)
+    retriever,mode,chunks=load_search(config,parser,top_k,args.mode,args.rerank,args.text)
     texts={}
-    if args.text or rerank:#rerank needs the texts
-        for chunk in load_jsonl(Chunk,chunks_path):
-            texts[chunk.chunk_id]=chunk.index_text#we make a dict with the text related to the chunk
-    retriever=Retriever(retrieval,index,vectors,embedder,reranker,texts)
+    for chunk_id,chunk in chunks.items():
+        texts[chunk_id]=chunk.index_text
     seconds=time.perf_counter()-start
     if args.text:
         shown=texts
@@ -349,6 +323,111 @@ def run_search(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
                 answer(retriever,mode,question,shown,config.index.query_log)
     except (EOFError,KeyboardInterrupt):
         print()
+
+def load_search(config:Config,parser:argparse.ArgumentParser,top_k:int,mode:str|None,rerank:bool|None,need_chunks:bool):
+    from dataclasses import replace
+    from rag_fs.retrieve.retriever import MODES,Retriever
+
+    if mode is None:#without the flag, the yaml decides
+        mode=config.retrieval.retriever
+    if rerank is None:
+        rerank=config.retrieval.rerank
+    if mode not in MODES:
+        parser.error(f"unknown mode {mode} in retrieval.retriever, use one of {', '.join(MODES)}")
+    chunks_path,index_path=find_paths(config,parser)
+    vectors_path=vectors_path_helper(config)
+    if mode!="bm25" and not vectors_path.is_file():#cant find vectors so we error before loading to save time
+        parser.error(f"file {vectors_path} cannot be found, try run embed first")
+    source=file_sha256(chunks_path)
+    try:
+        index=SearchIndex.load(index_path,source)
+    except (FileNotFoundError,ValueError) as e:
+        parser.error(str(e))
+    vectors,embedder=None,None#bm25 dont need them
+    if mode!="bm25":
+        vectors,embedder=load_dense(config,parser,vectors_path,source)#load only if needed
+    retrieval=replace(config.retrieval,pool_size=max(config.retrieval.pool_size,top_k),top_k=top_k,rerank=rerank)
+    reranker=None
+    if rerank:
+        reranker=load_reranker(config,parser)
+    chunks={}
+    texts={}
+    if need_chunks or rerank:#rerank needs the texts
+        for chunk in load_jsonl(Chunk,chunks_path):
+            chunks[chunk.chunk_id]=chunk
+            texts[chunk.chunk_id]=chunk.index_text#we make a dict with the text related to the chunk
+    retriever=Retriever(retrieval,index,vectors,embedder,reranker,texts)
+    return retriever,mode,chunks
+
+def run_ask(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
+    config=load_config(args.config)
+    question=" ".join(" ".join(args.question).split())
+    if args.question and not question:
+        parser.error("give a question")
+    documents=Path(config.ingest.documents)
+    if not documents.is_file():
+        parser.error("no parsed text, run ingest first")
+    files={}
+    for doc in load_jsonl(Document,documents):
+        files[doc.file_path]=doc.raw_text
+    retriever,mode,chunks=load_search(config,parser,config.retrieval.top_k,None,None,True)
+    if config.llm.provider=="none":
+        print("there is no llm in the config, so only the sources are shown (see llm in configs/example.yaml)",file=sys.stderr)
+    if question:#single question
+        answer_question(retriever,mode,question,chunks,files,config,parser)
+        return
+    print("ctrl+d to stop")
+    try:
+        while True:#many questions
+            question=" ".join(input("> ").split())
+            if question:
+                answer_question(retriever,mode,question,chunks,files,config,parser)
+    except (EOFError,KeyboardInterrupt):
+        print()
+
+def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files:dict[Path,str],config:Config,parser:argparse.ArgumentParser)->None:
+    from rag_fs.generate.citations import check_citations
+    from rag_fs.generate.context import build_sources
+    from rag_fs.generate.llm import LLMError,ask
+    from rag_fs.generate.prompt import build_messages
+
+    result=retriever.search(question,mode)
+    log_question(question,config.index.query_log)
+    try:
+        sources=build_sources(result.final,chunks,files,config.context)
+    except ValueError as e:
+        parser.error(str(e))
+    if not sources:
+        print("No results")
+        return
+    citations=None
+    if config.llm.provider!="none":
+        start=time.perf_counter()
+        pieces=[]
+        try:
+            for piece in ask(build_messages(question,sources),config.llm):
+                print(piece,end="",flush=True)#piece by piece
+                pieces.append(piece)
+            citations=check_citations("".join(pieces),[source.number for source in sources])
+        except LLMError as e:
+            print(f"\nllm error: {e}",file=sys.stderr)
+        print()
+        print()
+        seconds=time.perf_counter()-start
+    print("Sources:")
+    for source in sources:
+        line=f"[{source.number}] {source.file_path.as_posix()}"
+        if citations is not None and source.number not in citations.cited:
+            line+="  (not cited)"
+        print(line)
+    if citations is not None and citations.unknown:
+        numbers=" ".join(f"[{number}]" for number in citations.unknown)
+        print(f"warning: the answer cites {numbers}, but there is no such source")
+    times=f"search {result.timings['total']:.0f} ms"
+    if config.llm.provider!="none":
+        times+=f", answer {seconds:.1f} s"
+    print(times)
+    print()
 
 def load_reranker(config,parser):
     from rag_fs.retrieve.rerank import Reranker

@@ -4,6 +4,8 @@ import pytest
 from rag_fs.ingest import pipeline
 from rag_fs.ingest.parsers import OCR_PARSERS, PARSERS
 
+from helpers.llm_server import running_server
+
 
 # the test runs inside its own folder, so the default paths (data/...) never touch the real ones
 @pytest.fixture
@@ -36,3 +38,10 @@ def logged(fork, monkeypatch, tmp_path):
     monkeypatch.setitem(PARSERS, ".md", logger(PARSERS[".md"]))
     monkeypatch.setitem(OCR_PARSERS, ".pdf", logger(lambda path, ocr: ("Κείμενο από OCR.", True)))
     return lambda: log.read_text(encoding="utf-8").split()
+
+
+# a small server in the place of the LLM program, see helpers/llm_server.py
+@pytest.fixture
+def llm_server():
+    with running_server() as server:
+        yield server

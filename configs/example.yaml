@@ -95,6 +95,25 @@
 #   rrf_k: 60                              # how hybrid mixes the two lists
 
 
+## -- The answer --
+
+# llm:
+#   provider: none                         # server: an LLM writes the answer. none: only the files are shown
+#   base_url: ""                           # where the LLM program listens, for Ollama: http://localhost:11434/v1
+#   model: ""                              # the name of the model in that program
+#   api_key_env: ""                        # only for an online service: the NAME of the variable that has the key
+#   max_tokens: 2048                       # the longest answer, in tokens
+#   temperature: 0                         # 0: the most likely words
+#   timeout: 300                           # seconds to wait when nothing new comes
+
+## How much of your files the LLM reads
+
+# context:
+#   margin: 300                            # characters added before and after every part that was found
+#   whole_file: 2000                       # files up to this many characters are given whole
+#   max_chars: 12000                       # all the text the LLM reads together, more needs more memory
+
+
 ## -- Saving --
 
 # ingest:
