@@ -110,6 +110,24 @@ class LLMConfig:
     base_url: str = ""
     model: str = ""
     api_key_env: str = ""
+    max_tokens:int=2048
+    temperature:float=0
+    timeout:int=300
+    def __post_init__(self):
+        if self.provider not in ["none","server"]:
+            raise ValueError(f"{self.provider} provider in yaml is not recognized, try none or server")
+        for check in ["max_tokens","timeout"]:
+            value=getattr(self,check)
+            if type(value) is not int or value<1:
+                raise ValueError(f"{check} in yaml should be an integer with value 1 or more")
+        if type(self.temperature) not in (int,float) or not (self.temperature>=0 and self.temperature<=2):
+            raise ValueError("temperature in yaml should be an integer or float with value between 0 and 2")
+        if self.provider=="none":
+            return
+        if not str(self.base_url).startswith(("http://","https://")):
+            raise ValueError("base_url in yaml should start with http:// or https://")
+        if not self.model:
+            raise ValueError("model in yaml is empty, write the name of the model")
 
 @dataclass(frozen=True)
 class ContextConfig:

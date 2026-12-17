@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from helpers.cases import cases
-from rag_fs.config import ChunkingConfig, Config, CorpusConfig, IngestConfig, load_config, merge_list
+from rag_fs.config import ChunkingConfig, Config, CorpusConfig, IngestConfig, LLMConfig, load_config, merge_list
 
 
 # the settings of a yaml with this text
@@ -289,3 +289,48 @@ def test_snapshot_path(tmp_path):
     yaml_file = tmp_path / "exp.yaml"
     yaml_file.write_text("ingest:\n  snapshot: other/s.json\n")
     assert load_config(yaml_file).ingest.snapshot == "other/s.json"
+
+
+def test_llm_defaults():
+    llm = Config().llm
+    assert (llm.provider, llm.base_url, llm.model, llm.api_key_env) == ("none", "", "", "")
+    assert (llm.max_tokens, llm.temperature, llm.timeout) == (2048, 0, 300)
+
+
+def test_llm_from_yaml(tmp_path):
+    llm = loaded(tmp_path, """
+llm:
+  provider: server
+  base_url: http://localhost:11434/v1
+  model: small-model
+  max_tokens: 100
+  temperature: 0.7
+  timeout: 5
+""").llm
+    assert (llm.base_url, llm.model) == ("http://localhost:11434/v1", "small-model")
+    assert (llm.max_tokens, llm.temperature, llm.timeout) == (100, 0.7, 5)
+
+
+@pytest.mark.parametrize("wrong, name", [
+    ({"provider": "openai"}, "provider"),
+    ({"base_url": ""}, "base_url"),
+    ({"base_url": "localhost:11434/v1"}, "base_url"),  # without http://
+    ({"base_url": "file:///home/user"}, "base_url"),
+    ({"model": ""}, "model"),
+    ({"model": None}, "model"),  # "model:" with nothing after it
+    ({"max_tokens": 0}, "max_tokens"),
+    ({"max_tokens": 1.5}, "max_tokens"),
+    ({"timeout": 0}, "timeout"),
+    ({"timeout": True}, "timeout"),
+    ({"temperature": -0.1}, "temperature"),
+    ({"temperature": 2.1}, "temperature"),
+    ({"temperature": "0"}, "temperature"),
+    ({"temperature": True}, "temperature"),
+])
+def test_llm_wrong_settings(wrong, name):
+    with pytest.raises(ValueError, match=name):
+        LLMConfig(**{"provider": "server", "base_url": "http://localhost:1/v1", "model": "m", **wrong})
+
+
+def test_without_llm_the_address_is_not_needed():
+    assert LLMConfig(provider="none", base_url="", model="").provider == "none"
