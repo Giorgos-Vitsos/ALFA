@@ -395,6 +395,7 @@ def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files
     from rag_fs.generate.context import build_sources
     from rag_fs.generate.llm import LLMError,ask
     from rag_fs.generate.prompt import build_messages
+    from rag_fs.index.greeklish import general_words,greek_sentence
 
     result=retriever.search(memory.search_text(question),mode)#with the questions before, for "and where?"
     log_question(question,config.index.query_log)#what the user wrote
@@ -402,16 +403,19 @@ def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files
         sources=build_sources(result.final,chunks,files,config.context)
     except ValueError as e:
         parser.error(str(e))
+    asked=question
+    if config.llm.provider!="none":
+        asked=greek_sentence(question,retriever.index.lookup,general_words())
     if not sources:
         print("No results")
-        memory.remember(question,"")
+        memory.remember(asked,"")
         return
     citations=None
     pieces=[]
     if config.llm.provider!="none":
         start=time.perf_counter()
         try:
-            for piece in ask(build_messages(question,sources,memory.past),config.llm):
+            for piece in ask(build_messages(asked,sources,memory.past),config.llm):
                 print(piece,end="",flush=True)#piece by piece
                 pieces.append(piece)
             citations=check_citations("".join(pieces),[source.number for source in sources])
@@ -420,7 +424,7 @@ def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files
         print()
         print()
         seconds=time.perf_counter()-start
-    memory.remember(question,"".join(pieces) if citations is not None else "")#a failed answer is not remembered
+    memory.remember(asked,"".join(pieces) if citations is not None else "")#a failed answer is not remembered
     print("Sources:")
     for source in sources:
         line=f"[{source.number}] {source.file_path.as_posix()}"
@@ -434,6 +438,8 @@ def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files
     if config.llm.provider!="none":
         times+=f", answer {seconds:.1f} s"
     print(times)
+    if asked!=question:
+        print(f"greek: {asked}")
     print()
 
 def load_reranker(config,parser):

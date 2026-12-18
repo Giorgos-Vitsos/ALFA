@@ -1,4 +1,6 @@
 import re
+from functools import cache
+from pathlib import Path
 from rag_fs.index.tokenizer import STOP_WORDS,normalize
 from rag_fs.index.typos import TypoIndex
 
@@ -9,7 +11,7 @@ GREEK_ONE = {
     "μ": "m","ν": "n","ξ": "x","ο": "o","π": "p","ρ": "r","σ": "s","τ": "t","υ": "i","φ": "f","χ": "x",
     "ψ": "ps","ω": "o"
 }
-LATIN_PAIRS = {"th": ["th", "ti"], "ch": ["x"], "ks": ["x"], "ph": ["f"], "ou": ["u"], "ai": ["e","ai"],
+LATIN_PAIRS = {"th": ["th", "ti"], "ch": ["x"], "ks": ["x"], "ph": ["f", "pi"], "ou": ["u"], "ai": ["e","ai"],
                "ei": ["i","ei"], "oi": ["i","oi"], "ui": ["i"], "au": ["av"], "af": ["av", "af"], "eu": ["ev"],
                "ef": ["ev", "ef"], "ey": ["ev"], "ay": ["av"], "oo": ["u"], "mp": ["b"], "nt": ["d"], "gk": ["g"], "gg": ["g"]}
 LATIN_ONE = {"b": ["b", "v"], "c": ["k"], "h": ["i", "x"], "u": ["u", "i"], "w": ["o"], "y": ["i","g"], "8": ["th"],"0":["th"],"3":["x"]}
@@ -20,6 +22,10 @@ SHORT_FORMS={"gt":"γιατι","dld":"δηλαδη","nmz":"νομιζω","nmzw":
 GREEK = re.compile(r"[α-ω]")
 LATIN_WORD = re.compile(r"[a-z038]*[a-z][a-z038]*")
 EDGES = re.compile(r"^\W+|\W+$")
+PARTS = re.compile(r"^(\W*)(.*?)(\W*)$",re.DOTALL)
+COMMON_ENGLISH=3000#threshold in the list
+QUESTION_WORDS={"ποτε":"πότε","που":"πού","πωσ":"πώς"}
+WORDLISTS=Path(__file__).parent/"wordlists"
 
 class GreeklishLookup:
     vocabulary:dict[str,int]
@@ -50,7 +56,7 @@ class GreeklishLookup:
             return False
         return bool(latin_keys(word) & self.stop_keys)
 
-    def to_greek(self,word,limit=3)->list[str]:
+    def to_greek(self,word,limit=3,near=True)->list[str]:
         if word in SHORT_FORMS:
             return [SHORT_FORMS[word]]
         if not is_latin(word):
@@ -58,7 +64,7 @@ class GreeklishLookup:
         found=set()
         for key in latin_keys(word):
             found.update(self.by_key.get(key,[]))
-        if not found and self.near_keys is not None:
+        if not found and near and self.near_keys is not None:
             for key in latin_keys(word):
                 for near_key in self.near_keys.near(key,limit=None):
                     found.update(self.by_key[near_key])
@@ -136,7 +142,159 @@ def final_sigma(word:str)->str:
         word=word[:-1]+"ς"
     return word
 
-def greek_question(question:str,lookup: GreeklishLookup)->str:
+def fits(latin:str,greek:str)->bool:
+    return len(latin)<=2*len(greek) and len(greek)<=2*len(latin)#a greek letter can be represented max by 2 char
+
+def load_wordlist(path:Path)->dict[str,int]:
+    counts={}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts=line.split()
+        if len(parts)==2 and parts[1].isdigit():
+            counts[parts[0]]=counts.get(parts[0],0)+int(parts[1])
+    return counts
+
+class GeneralWords:
+    def __init__(self,greek:dict[str,int],english:dict[str,int]):
+        self.count={}
+        self.display={}#how its normally written
+        best:dict[str,int]={}
+        for word,times in greek.items():
+            norm=normalize(word)
+            if not is_greek(norm):
+                continue
+            self.count[norm]=self.count.get(norm,0)+times#all displays up the same weight
+            if times>best.get(norm,0):#if that display is more popular then that becomes the main display
+                best[norm]=times
+                self.display[norm]=word.lower()
+        self.by_key={}
+        for norm in self.count:
+            self.by_key.setdefault(greek_key(norm),[]).append(norm)
+        ranked=sorted(english,key=lambda word:-english[word])#the most common first
+        self.english_rank={}
+        for place,word in enumerate(ranked,start=1):
+            self.english_rank.setdefault(word.lower(),place)
+
+    def to_greek(self,word:str)->str|None:
+        if not is_latin(word):
+            return None
+        found=[]
+        for key in latin_keys(word):
+            for greek in self.by_key.get(key,[]):
+                if fits(word,greek):
+                    found.append(greek)
+        if not found:
+            return None
+        return max(found,key=lambda greek:(self.count[greek],greek))
+
+    def is_english(self,word:str)->bool:
+        return word in self.english_rank
+
+    def common_english(self,word:str)->bool:
+        return self.english_rank.get(word,COMMON_ENGLISH+1)<=COMMON_ENGLISH
+
+@cache
+def general_words()->GeneralWords:
+    return GeneralWords(load_wordlist(WORDLISTS/"el_50k.txt"),load_wordlist(WORDLISTS/"en_50k.txt"))
+
+def question_language(question:str,lookup:GreeklishLookup,general:GeneralWords)->str:
+    greek=0
+    english=0
+    for part in question.split():
+        word=EDGES.sub("",normalize(part))
+        if not is_latin(word):
+            continue
+        small=lookup.is_small(word)#a small greek word written in latin
+        english_small=word in STOP_WORDS
+        if small and not english_small:
+            greek+=1
+        elif english_small and not small:
+            english+=1
+        elif not small:#a normal word
+            sounds_greek=pick_greek(word,lookup,general,near=False) is not None
+            if sounds_greek and not general.is_english(word):
+                greek+=1
+            elif not sounds_greek and general.common_english(word):
+                english+=1
+    if greek>english:
+        return "greeklish"
+    if english>greek:
+        return "english"
+    return "unknown"
+
+def pick_greek(word:str,lookup:GreeklishLookup,general:GeneralWords,near:bool=True)->str|None:
+    for greek in lookup.to_greek(word,near=False):#how the user writes it
+        if fits(word,greek):
+            return greek
+    in_list=general.to_greek(word)
+    if in_list is not None:#how its written in the dir
+        return in_list
+    if near:#close match in our text
+        for greek in lookup.to_greek(word):
+            if fits(word,greek):
+                return greek
+    return None
+
+def show(norm:str,general:GeneralWords,starts:bool)->str:
+    if starts and norm in QUESTION_WORDS:
+        return QUESTION_WORDS[norm]
+    if norm in general.display:
+        return general.display[norm]
+    return final_sigma(norm)
+
+def greek_question(question:str,lookup: GreeklishLookup,general:GeneralWords|None=None)->str:
+    if general is None:
+        return files_question(question,lookup)
+    language=question_language(question,lookup,general)
+    if language=="english":
+        return question
+    if language=="unknown":
+        return files_question(question,lookup)
+    out=[]
+    starts=True
+    for part in question.split():
+        word=EDGES.sub("",normalize(part))
+        if not is_latin(word):
+            out.append(part)
+        elif word in SHORT_FORMS:
+            if SHORT_FORMS[word] not in STOP_WORDS:
+                out.append(show(SHORT_FORMS[word],general,starts))
+        elif lookup.is_small(word):
+            pass#we dont need them in search
+        elif general.common_english(word):
+            out.append(part)
+        else:
+            greek=pick_greek(word,lookup,general)
+            if greek is not None and greek not in STOP_WORDS:
+                out.append(show(greek,general,starts))
+            else:
+                out.append(part)
+        starts=bool(re.search(r"[,.;?!:]$",part))
+    return " ".join(out)
+
+def greek_sentence(question:str,lookup:GreeklishLookup,general:GeneralWords)->str:
+    if question_language(question,lookup,general)!="greeklish":
+        return question
+    out=[]
+    starts=True
+    for part in question.split():
+        match=PARTS.match(part)
+        assert match is not None
+        before,core,after=match.groups()
+        word=normalize(core)
+        greek=None
+        if is_latin(word):
+            if word in SHORT_FORMS:
+                greek=SHORT_FORMS[word]
+            elif lookup.is_small(word) or not general.common_english(word):
+                greek=pick_greek(word,lookup,general)
+        if greek is None:
+            out.append(part)
+        else:
+            out.append(before+show(greek,general,starts)+after)
+        starts=bool(re.search(r"[,.;?!:]$",part))
+    return " ".join(out)
+
+def files_question(question:str,lookup: GreeklishLookup)->str:#only with the words of the files
     out=[]
     changed_flag=False
     for part in question.split():

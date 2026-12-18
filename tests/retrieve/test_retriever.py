@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from helpers.small_corpus import OTHER, PATH_OF, QUESTIONS, FakeEmbedder, Spy, config, ids
-from rag_fs.index.greeklish import greek_question
+from rag_fs.index.greeklish import general_words, greek_question
 from rag_fs.models import Hit, RetrievalResult
 from rag_fs.retrieve.fusion import rrf
 from rag_fs.retrieve.retriever import Retriever, rank_files
@@ -36,7 +36,7 @@ def bm25_of(index, question, n=30):
 
 
 def dense_of(index, vectors, question, n=30):
-    return vectors.search(np.array(QUESTIONS.get(greek_question(question, index.lookup), OTHER)), n)
+    return vectors.search(np.array(QUESTIONS.get(greek_question(question, index.lookup, general_words()), OTHER)), n)
 
 
 # ---------- Hit and RetrievalResult ----------
@@ -116,7 +116,7 @@ def test_dense_finds_other_language(search):
 def test_the_model_gets_the_greek_question(index, vectors, mode):
     embedder = FakeEmbedder()
     Retriever(config(), index, vectors, embedder).search("gata kanape", mode=mode)
-    assert embedder.calls == [greek_question("gata kanape", index.lookup)]
+    assert embedder.calls == [greek_question("gata kanape", index.lookup, general_words())]
 
 
 def test_dense_embeds_once_per_search(index, vectors):

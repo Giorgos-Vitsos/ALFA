@@ -282,3 +282,41 @@ def test_answer_cut_in_the_middle_is_not_remembered(here, capsys, monkeypatch, l
 def test_question_that_found_nothing_is_remembered(here, capsys, monkeypatch, llm_server):
     conversation(capsys, monkeypatch, llm_setup(here, llm_server), "zzzzzz", "retriever")
     assert asked(llm_server)[0].startswith("Earlier in this conversation:\nQuestion: zzzzzz\nAnswer: (no answer)\n\n")
+
+
+# ---------- greeklish: the LLM reads the question in Greek (D168) ----------
+
+GREEKLISH = "ekleisa karavi alla den thimame to retriever"
+
+
+def test_greeklish_question_goes_to_the_llm_in_greek(here, capsys, llm_server):
+    ask(capsys, llm_setup(here, llm_server), GREEKLISH)
+    question = asked(llm_server)[0].rsplit("\n\nQuestion: ", 1)[1]
+    assert question.startswith("έκλεισα καράβι αλλά δεν θυμάμαι το ")
+
+
+def test_greek_question_is_shown_under_the_answer(here, capsys, llm_server):
+    out = ask(capsys, llm_setup(here, llm_server), GREEKLISH).out
+    shown = [line for line in out.splitlines() if line.startswith("greek: ")]
+    assert shown == ["greek: " + asked(llm_server)[0].rsplit("\n\nQuestion: ", 1)[1]]
+
+
+def test_english_question_is_not_changed_or_shown(here, capsys, llm_server):
+    out = ask(capsys, llm_setup(here, llm_server), "which file has the retriever").out
+    assert asked(llm_server)[0].endswith("\n\nQuestion: which file has the retriever")
+    assert "greek: " not in out
+
+
+def test_log_has_the_greeklish_as_it_was_written(here, capsys, llm_server):
+    ask(capsys, llm_setup(here, llm_server), GREEKLISH)
+    assert (here / "log" / "q.txt").read_text(encoding="utf-8") == GREEKLISH + "\n"
+
+
+def test_conversation_remembers_the_greek_question(here, capsys, monkeypatch, llm_server):
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), GREEKLISH, "retriever")
+    assert asked(llm_server)[1].startswith("Earlier in this conversation:\nQuestion: έκλεισα καράβι")
+
+
+def test_greeklish_without_an_llm_shows_nothing_more(here, capsys):
+    out = ask(capsys, llm_setup(here), GREEKLISH).out
+    assert "greek: " not in out and "Sources:" in out

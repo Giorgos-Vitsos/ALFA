@@ -2,7 +2,7 @@ import time
 from pathlib import Path
 from rag_fs.config import RetrievalConfig
 from rag_fs.index.store import SearchIndex
-from rag_fs.index.greeklish import greek_question
+from rag_fs.index.greeklish import general_words,greek_question
 from rag_fs.models import Hit,RetrievalResult
 from rag_fs.retrieve.fusion import rrf
 
@@ -47,7 +47,7 @@ class Retriever:
         if mode in ("dense","hybrid"):
             assert self.vectors is not None and self.embedder is not None#needed for pyright
             start=time.perf_counter()
-            vector=self.embedder.embed_query(greek_question(question,self.index.lookup))#we get the vectors 
+            vector=self.embedder.embed_query(greek_question(question,self.index.lookup,general_words()))#we get the vectors 
             timings["embed_query"]=ms_since(start)
             start=time.perf_counter()
             dense=self.vectors.search(vector,n)#we search for vectors that match
@@ -75,7 +75,7 @@ class Retriever:
                 chunk_id=hit.chunk_id
                 text=self.texts[chunk_id]
                 texts.append(text)
-            scores=self.reranker.score(greek_question(question,self.index.lookup),texts)#one score per text
+            scores=self.reranker.score(greek_question(question,self.index.lookup,general_words()),texts)#one score per text
             for hit,score in zip(pool,scores):
                 hit.rerank_score=score
             ranked=sorted(zip(scores,pool),key=lambda pair:(-pair[0],pair[1].chunk_id))#best score first, chunk_id for tie breaking

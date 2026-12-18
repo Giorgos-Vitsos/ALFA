@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from helpers.cli import CHUNKS, MODELS, ask, cli, fails, load_index, results, run, search, setup
-from rag_fs.index.greeklish import greek_question
+from rag_fs.index.greeklish import general_words, greek_question
 
 THESIS, CODE, NOTES, EMPTY = (c.chunk_id for c in CHUNKS)
 TEXTS = {c.chunk_id: c.index_text for c in CHUNKS}
@@ -124,7 +124,7 @@ def test_reads_the_texts_of_the_chunks(ready, cross, capsys):
 
 def test_gets_the_greek_question_and_the_log_what_was_typed(ready, here, cross, capsys):
     search(capsys, ready, "ptyxiakh")
-    greek = greek_question("ptyxiakh", load_index(here).lookup)
+    greek = greek_question("ptyxiakh", load_index(here).lookup, general_words())
     assert greek != "ptyxiakh"
     assert {q for q, _ in cross.calls[0]} == {greek}
     assert (here / "data" / "queries.txt").read_text(encoding="utf-8") == "ptyxiakh\n"

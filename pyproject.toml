@@ -44,6 +44,9 @@ dev = [ "pytest==9.1.1","pytest-xdist==3.8.0","pyright==1.1.414","pandas==3.0.6"
 where = ["src"]
 include = ["rag_fs*"]               # which folders are your code (so tests/ and data/ aren't installed)
 
+[tool.setuptools.package-data]
+"rag_fs.index" = ["wordlists/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]               # where pytest looks for tests
 pythonpath = ["tests"]              # so that the tests find tests/helpers

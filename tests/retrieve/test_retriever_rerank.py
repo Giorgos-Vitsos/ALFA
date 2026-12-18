@@ -11,7 +11,7 @@ import pytest
 
 from helpers.small_corpus import CHUNKS, FakeEmbedder, Spy, config, ids
 from rag_fs.config import ModelsConfig
-from rag_fs.index.greeklish import greek_question
+from rag_fs.index.greeklish import general_words, greek_question
 from rag_fs.retrieve.rerank import Reranker
 from rag_fs.retrieve.retriever import Retriever
 
@@ -78,7 +78,7 @@ def test_greeklish_question_is_given_in_greek(index, vectors, mode):
     # like the embedder: the model knows Greek, not greeklish
     reranker = FakeReranker()
     result = make(index, vectors, reranker).search("gata kanape", mode=mode)
-    greek = greek_question("gata kanape", index.lookup)
+    greek = greek_question("gata kanape", index.lookup, general_words())
     assert greek != "gata kanape"
     assert reranker.calls[0][0] == greek
     assert result.question == "gata kanape"
@@ -88,7 +88,7 @@ def test_bm25_and_dense_questions_do_not_change(index, vectors):
     spy, embedder = Spy(index), FakeEmbedder()
     Retriever(config(rerank=True), spy, vectors, embedder, FakeReranker(), TEXTS).search("gata kanape")
     assert spy.queries == ["gata kanape"]
-    assert embedder.calls == [greek_question("gata kanape", index.lookup)]
+    assert embedder.calls == [greek_question("gata kanape", index.lookup, general_words())]
 
 
 @pytest.mark.parametrize("size", [1, 2, 3])

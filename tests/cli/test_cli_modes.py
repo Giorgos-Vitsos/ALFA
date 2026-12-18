@@ -15,7 +15,7 @@ from helpers.cli import (
 from helpers.models import vector_of
 from rag_fs.config import load_config
 from rag_fs.index.embedder import Embedder
-from rag_fs.index.greeklish import greek_question
+from rag_fs.index.greeklish import general_words, greek_question
 from rag_fs.index.vectors import VectorIndex
 from rag_fs.retrieve.retriever import Retriever, rank_files
 
@@ -125,7 +125,7 @@ def test_search_asks_the_model(ready, fake, capsys):
                                       "the ptyxiakh retriever"])
 def test_dense_greeklish(ready, here, fake, capsys, question):
     out = search(capsys, ready, question, "--mode", "dense")
-    text = greek_question(question, load_index(here).lookup)
+    text = greek_question(question, load_index(here).lookup, general_words())
     assert asked(fake) == [[text]]
     assert results(out) == nearest(here, text)
 
@@ -133,7 +133,7 @@ def test_dense_greeklish(ready, here, fake, capsys, question):
 @both
 def test_model_gets_the_greek_question(ready, here, fake, capsys, mode):
     search(capsys, ready, "ptyxiakh", "--mode", mode)
-    assert asked(fake) == [[greek_question("ptyxiakh", load_index(here).lookup)]]
+    assert asked(fake) == [[greek_question("ptyxiakh", load_index(here).lookup, general_words())]]
     assert "πτυχιακ" in asked(fake)[0][0]
 
 
