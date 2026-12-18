@@ -2,7 +2,6 @@ import re
 from rag_fs.models import Document,Chunk
 from rag_fs.config import ChunkingConfig
 from rag_fs.ingest.filetypes import HEADING_EXT
-from pathlib import Path
 import tree_sitter_language_pack as grammars
 from tree_sitter import Node,Parser
 import math
