@@ -371,41 +371,47 @@ def run_ask(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     for doc in load_jsonl(Document,documents):
         files[doc.file_path]=doc.raw_text
     retriever,mode,chunks=load_search(config,parser,config.retrieval.top_k,None,None,True)
+    from rag_fs.generate.memory import Memory
+    memory=Memory(config.context.history,config.context.history_chars)
     if config.llm.provider=="none":
         print("there is no llm in the config, so only the sources are shown (see llm in configs/example.yaml)",file=sys.stderr)
     if question:#single question
-        answer_question(retriever,mode,question,chunks,files,config,parser)
+        answer_question(retriever,mode,question,chunks,files,config,parser,memory)
         return
-    print("ctrl+d to stop")
+    print("ctrl+d to stop, /clear to start a new conversation")
     try:
         while True:#many questions
             question=" ".join(input("> ").split())
-            if question:
-                answer_question(retriever,mode,question,chunks,files,config,parser)
+            if question=="/clear":
+                memory.clear()
+                print("the conversation was forgotten")
+            elif question:
+                answer_question(retriever,mode,question,chunks,files,config,parser,memory)
     except (EOFError,KeyboardInterrupt):
         print()
 
-def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files:dict[Path,str],config:Config,parser:argparse.ArgumentParser)->None:
+def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files:dict[Path,str],config:Config,parser:argparse.ArgumentParser,memory)->None:
     from rag_fs.generate.citations import check_citations
     from rag_fs.generate.context import build_sources
     from rag_fs.generate.llm import LLMError,ask
     from rag_fs.generate.prompt import build_messages
 
-    result=retriever.search(question,mode)
-    log_question(question,config.index.query_log)
+    result=retriever.search(memory.search_text(question),mode)#with the questions before, for "and where?"
+    log_question(question,config.index.query_log)#what the user wrote
     try:
         sources=build_sources(result.final,chunks,files,config.context)
     except ValueError as e:
         parser.error(str(e))
     if not sources:
         print("No results")
+        memory.remember(question,"")
         return
     citations=None
+    pieces=[]
     if config.llm.provider!="none":
         start=time.perf_counter()
-        pieces=[]
         try:
-            for piece in ask(build_messages(question,sources),config.llm):
+            for piece in ask(build_messages(question,sources,memory.past),config.llm):
                 print(piece,end="",flush=True)#piece by piece
                 pieces.append(piece)
             citations=check_citations("".join(pieces),[source.number for source in sources])
@@ -414,6 +420,7 @@ def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files
         print()
         print()
         seconds=time.perf_counter()-start
+    memory.remember(question,"".join(pieces) if citations is not None else "")#a failed answer is not remembered
     print("Sources:")
     for source in sources:
         line=f"[{source.number}] {source.file_path.as_posix()}"

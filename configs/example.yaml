@@ -112,6 +112,8 @@
 #   margin: 300                            # characters added before and after every part that was found
 #   whole_file: 2000                       # files up to this many characters are given whole
 #   max_chars: 12000                       # all the text the LLM reads together, more needs more memory
+#   history: 2                             # questions before that are remembered. 0: none
+#   history_chars: 1000                    # the longest old answer that the LLM reads again
 
 
 ## -- Saving --

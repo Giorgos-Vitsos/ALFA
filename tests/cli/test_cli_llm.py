@@ -189,3 +189,96 @@ def test_wrong_llm_setting(here, capsys, llm_server):
 def test_search_does_not_ask_the_llm(here, capsys, llm_server):
     out = run(capsys, "search", llm_setup(here, llm_server), "retriever").out
     assert "Sources:" not in out and llm_server.requests == []
+
+
+# ---------- a conversation: the last questions are remembered (D167) ----------
+
+def conversation(capsys, monkeypatch, yaml_file, *lines):
+    monkeypatch.setattr("sys.stdin", io.StringIO("".join(line + "\n" for line in lines)))
+    return ask(capsys, yaml_file)
+
+
+def asked(server):
+    return [r[2]["messages"][1]["content"] for r in server.requests]
+
+
+def test_follow_up_is_found_with_the_question_before(here, capsys, monkeypatch, llm_server):
+    # "zzzzzz" alone finds nothing, after "retriever" the search has both
+    yaml_file = llm_setup(here, llm_server)
+    assert "No results" in ask(capsys, yaml_file, "zzzzzz").out
+    out = conversation(capsys, monkeypatch, yaml_file, "retriever", "zzzzzz").out
+    assert out.count("Sources:") == 2 and "No results" not in out
+
+
+def test_llm_reads_the_conversation_before(here, capsys, monkeypatch, llm_server):
+    llm_server.lines = answer_lines("Ο retriever ", "βρίσκει chunks [1][2].")
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), "retriever", "zzzzzz")
+    first, second = asked(llm_server)
+    assert not first.startswith("Earlier")
+    assert second.startswith("Earlier in this conversation:\nQuestion: retriever\nAnswer: Ο retriever βρίσκει chunks.\n\n<source")
+    assert second.endswith("\n\nQuestion: zzzzzz")
+
+
+def test_only_the_last_two_are_remembered(here, capsys, monkeypatch, llm_server):
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), "retriever", "πτυχιακή", "notes", "retriever")
+    last = asked(llm_server)[-1].split("\n\n<source", 1)[0]
+    assert last == ("Earlier in this conversation:\nQuestion: πτυχιακή\nAnswer: 71,2 €\n"
+                    "Question: notes\nAnswer: 71,2 €")
+
+
+def test_clear_forgets_the_conversation(here, capsys, monkeypatch, llm_server):
+    yaml_file = llm_setup(here, llm_server)
+    done = conversation(capsys, monkeypatch, yaml_file, "retriever", "/clear", "zzzzzz")
+    assert done.out.count("Sources:") == 1 and "No results" in done.out
+    assert len(llm_server.requests) == 1  # /clear is not a question
+    assert (here / "log" / "q.txt").read_text(encoding="utf-8") == "retriever\nzzzzzz\n"
+
+
+def test_after_clear_it_remembers_again(here, capsys, monkeypatch, llm_server):
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), "retriever", "/clear", "πτυχιακή", "notes")
+    first, second, third = asked(llm_server)
+    assert not second.startswith("Earlier")
+    assert third.startswith("Earlier in this conversation:\nQuestion: πτυχιακή\n") and "retriever" not in third.split("<source")[0]
+
+
+def test_log_has_the_questions_as_they_were_written(here, capsys, monkeypatch, llm_server):
+    # the log is for the evaluation (D148), so it keeps what the user wrote, not what was searched
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), "retriever", "zzzzzz")
+    assert (here / "log" / "q.txt").read_text(encoding="utf-8") == "retriever\nzzzzzz\n"
+
+
+def test_memory_can_be_turned_off(here, capsys, monkeypatch, llm_server):
+    yaml_file = llm_setup(here, llm_server)
+    yaml_file.write_text(yaml_file.read_text(encoding="utf-8") + "context:\n  history: 0\n", encoding="utf-8")
+    out = conversation(capsys, monkeypatch, yaml_file, "retriever", "zzzzzz").out
+    assert "No results" in out and len(llm_server.requests) == 1
+
+
+def test_memory_works_without_an_llm(here, capsys, monkeypatch):
+    # only the sources are shown, but the follow-up is still found
+    out = conversation(capsys, monkeypatch, llm_setup(here), "retriever", "zzzzzz").out
+    assert out.count("Sources:") == 2
+
+
+def test_failed_answer_is_remembered_without_text(here, capsys, monkeypatch, llm_server):
+    llm_server.status = 500
+    llm_server.lines = [b"broken"]
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), "retriever", "zzzzzz")
+    assert asked(llm_server)[1].startswith("Earlier in this conversation:\nQuestion: retriever\nAnswer: (no answer)\n\n")
+
+
+def test_one_question_has_no_conversation(here, capsys, llm_server):
+    ask(capsys, llm_setup(here, llm_server), "retriever")
+    assert not asked(llm_server)[0].startswith("Earlier")
+
+
+def test_answer_cut_in_the_middle_is_not_remembered(here, capsys, monkeypatch, llm_server):
+    # half an answer can say the opposite of the whole one
+    llm_server.lines = answer_lines("Η απάντηση είναι")[:1] + [b"\n"]
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), "retriever", "πτυχιακή")
+    assert asked(llm_server)[1].startswith("Earlier in this conversation:\nQuestion: retriever\nAnswer: (no answer)\n\n")
+
+
+def test_question_that_found_nothing_is_remembered(here, capsys, monkeypatch, llm_server):
+    conversation(capsys, monkeypatch, llm_setup(here, llm_server), "zzzzzz", "retriever")
+    assert asked(llm_server)[0].startswith("Earlier in this conversation:\nQuestion: zzzzzz\nAnswer: (no answer)\n\n")

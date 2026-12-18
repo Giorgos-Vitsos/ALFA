@@ -9,8 +9,9 @@ source_block(source) -> text
     the text of the source
     </source>
 
-build_messages(question, sources) -> [{"role": "system", "content": rules}, {"role": "user", "content": ...}]
-    The user message has the sources in reading order and then the question, with an empty line between them.
+build_messages(question, sources, past=[]) -> [{"role": "system", "content": rules}, {"role": "user", "content": ...}]
+    The user message has the earlier conversation (if any), the sources in reading order and then the question,
+    with an empty line between them.
 """
 from pathlib import Path
 
@@ -97,3 +98,29 @@ def test_nothing_to_ask_is_refused(question, count):
 
 def test_rules_show_how_to_cite():
     assert "[1]" in RULES
+
+
+# ---------- the conversation before (D167) ----------
+
+def test_conversation_goes_before_the_sources():
+    past = [("πότε πήγα στον κτηνίατρο;", "Στις 26/11."), ("and how much?", "118 €.")]
+    content = build_messages("and where?", [source(1, "first")], past)[1]["content"]
+    assert content == ("Earlier in this conversation:\n"
+                       "Question: πότε πήγα στον κτηνίατρο;\nAnswer: Στις 26/11.\n"
+                       "Question: and how much?\nAnswer: 118 €.\n\n"
+                       + source_block(source(1, "first")) + "\n\nQuestion: and where?")
+
+
+def test_old_question_without_answer():
+    content = build_messages("and where?", [source(1)], [("πότε πήγα;", "")])[1]["content"]
+    assert content.startswith("Earlier in this conversation:\nQuestion: πότε πήγα;\nAnswer: (no answer)\n\n")
+
+
+def test_no_conversation_changes_nothing():
+    sources = [source(1, "first"), source(2, "second")]
+    assert build_messages("πόσο;", sources, []) == build_messages("πόσο;", sources)
+
+
+def test_rules_say_the_facts_come_from_the_sources():
+    # an old answer can be wrong, so it only helps to understand the question
+    assert "earlier conversation" in RULES.lower()

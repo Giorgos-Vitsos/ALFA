@@ -205,3 +205,15 @@ def test_settings_from_yaml(tmp_path):
 def test_wrong_settings_are_refused(wrong):
     with pytest.raises(ValueError, match=next(iter(wrong))):
         ContextConfig(**wrong)
+
+
+def test_memory_settings():
+    assert (ContextConfig().history, ContextConfig().history_chars) == (2, 1000)
+    assert ContextConfig(history=0).history == 0
+
+
+@pytest.mark.parametrize("wrong", [{"history": -1}, {"history": 1.5}, {"history": True}, {"history": "2"},
+                                   {"history_chars": 0}, {"history_chars": None}], ids=str)
+def test_wrong_memory_settings_are_refused(wrong):
+    with pytest.raises(ValueError, match=next(iter(wrong))):
+        ContextConfig(**wrong)

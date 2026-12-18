@@ -134,8 +134,10 @@ class ContextConfig:
     margin:int=300
     whole_file:int=2000
     max_chars:int=12000
+    history:int=2
+    history_chars:int=1000
     def __post_init__(self):
-        for name,least in [("margin",0),("whole_file",0),("max_chars",1)]:
+        for name,least in [("margin",0),("whole_file",0),("max_chars",1),("history",0),("history_chars",1)]:
             value=getattr(self,name)
             if type(value) is not int or value<least:
                 raise ValueError(f"{name} in context should be an integer with value {least} or more")
