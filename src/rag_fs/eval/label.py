@@ -2,8 +2,9 @@ import re
 from collections.abc import Iterable
 from rag_fs.index.tokenizer import normalize
 from dataclasses import dataclass
-from rag_fs.models import Document
+from rag_fs.models import Document,GoldSpan,Query,load_jsonl,save_jsonl
 from rag_fs.generate.context import widen_start,widen_end
+from pathlib import Path
 
 @dataclass
 class Match:
@@ -49,3 +50,26 @@ def around(text, start, end, width=100)->str:
         piece=piece+"..."
     return piece
 
+def make_span(match:Match)->GoldSpan:
+    return GoldSpan(file_path=match.document.file_path,char_start=match.start,char_end=match.end,text=match.document.raw_text[match.start:match.end],sha256=match.document.sha256)
+
+def next_qid(queries:list[Query])->str:
+    max=0
+    for query in queries:
+        if query.qid:
+            id=int(query.qid[1:])
+            if id>max:
+                max=id
+    return f"q{max+1:03d}"#even 1 will be written as 001
+
+def load_queries(path)->list[Query]:
+    if not Path(path).exists():
+        return []
+    return load_jsonl(Query,Path(path))
+
+def save_queries(queries:list[Query],path):
+    path=Path(path)#make sure its the correct type
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp=path.with_name(path.name+".temp")
+    save_jsonl(queries,temp)
+    temp.replace(path)
