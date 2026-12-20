@@ -50,6 +50,35 @@ def around(text, start, end, width=100)->str:
         piece=piece+"..."
     return piece
 
+def sentence_around(text:str,start:int,end:int)->tuple[int,int]:
+    left=text.rfind("\n",0,start)+1#if it doesnt find then -1+1=0 start
+    right=text.find("\n",end)
+    if right==-1:#last line
+        right=len(text)
+    cut=0
+    for match in re.finditer(r"[.!?;]\s+",text[left:start]):#start of sentence
+        cut=match.end()
+    left+=cut
+    match=re.search(r"[.!?;]\s",text[end:right])
+    if match:
+        right=end+match.start()+1#end of sentence
+    while left<start and text[left].isspace():#we remove white space
+        left+=1
+    while right>end and text[right-1].isspace():
+        right-=1
+    return left,right
+
+def find_answer(text:str,start:int,end:int,answer:str,near:int=1000)->tuple[int,int]|None:
+    if not answer.strip():
+        return sentence_around(text,start,end)
+    left=max(0,start-near)
+    best=None
+    for a,b in find_text(fold(text[left:end+near]),answer):
+        place=(left+a,left+b)
+        if best is None or abs(place[0]-start)<abs(best[0]-start):#closer to match
+            best=place
+    return best
+
 def make_span(match:Match)->GoldSpan:
     return GoldSpan(file_path=match.document.file_path,char_start=match.start,char_end=match.end,text=match.document.raw_text[match.start:match.end],sha256=match.document.sha256)
 
