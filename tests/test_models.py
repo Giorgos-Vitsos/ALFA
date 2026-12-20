@@ -1,5 +1,8 @@
 # documents and chunks saved and loaded as json lines
+import json
 from pathlib import Path
+
+import pytest
 
 from rag_fs.models import Chunk, Document, GoldSpan, Query, load_jsonl, save_jsonl
 
@@ -58,3 +61,33 @@ def test_saved_file_keeps_greek_readable(tmp_path):
     save_jsonl([doc], file)
 
     assert "Γεια" in file.read_text(encoding="utf-8")
+
+
+# a question with its language, its date and the text of the answer comes back the same,
+# also when the answer has lines, quotes or greek
+@pytest.mark.parametrize("answer", ["17:00", "Η θέρμανση\nανάβει στις 17:00", 'x = "a\\b"\r\n\ty', "a\u2028b\x85c"])
+@pytest.mark.parametrize("language", ["en", "el", "greeklish"])
+def test_new_query_fields_round_trip(tmp_path, answer, language):
+    span = GoldSpan(Path("a.txt"), 5, 10, sha256="abc", text=answer)
+    q = Query("q1", "t01", "prose", "", "when?", [span], "giorgos", language=language, created="2026-12-20")
+    save_jsonl([q, q], tmp_path / "q.jsonl")
+    assert load_jsonl(Query, tmp_path / "q.jsonl") == [q, q]
+
+
+# every field has its own name in the file, so the answer is not mixed with the question
+def test_new_query_fields_in_the_file(tmp_path):
+    span = GoldSpan(Path("a.txt"), 5, 10, sha256="abc", text="the answer")
+    q = Query("q1", "t01", "prose", "", "the question", [span], "giorgos", language="en", created="2026-12-20")
+    save_jsonl([q], tmp_path / "q.jsonl")
+    saved = json.loads((tmp_path / "q.jsonl").read_text(encoding="utf-8"))
+    assert (saved["text"], saved["language"], saved["created"]) == ("the question", "en", "2026-12-20")
+    assert saved["gold"][0] == {"file_path": "a.txt", "char_start": 5, "char_end": 10, "sha256": "abc", "text": "the answer"}
+
+
+# a file saved before the new fields still loads, and the new fields are empty
+def test_query_without_the_new_fields_loads(tmp_path):
+    old = {"qid": "q1", "topic_id": "t01", "evidence_type": "prose", "split": "", "text": "when?",
+           "gold": [{"file_path": "a.txt", "char_start": 5, "char_end": 10}], "author": "giorgos"}
+    (tmp_path / "q.jsonl").write_text(json.dumps(old) + "\n", encoding="utf-8")
+    q = load_jsonl(Query, tmp_path / "q.jsonl")[0]
+    assert (q.language, q.created, q.gold[0].text, q.gold[0].sha256) == ("", "", "", "")

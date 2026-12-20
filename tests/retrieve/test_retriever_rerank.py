@@ -260,6 +260,7 @@ def test_timings_have_rerank(index, vectors, mode, stages):
 
 
 def test_rerank_time_goes_to_rerank_and_total(index, vectors):
+    general_words()  # the word lists load once, in the first search
     result = make(index, vectors, FakeReranker(sleep=0.05)).search("cat", mode="hybrid")
     assert result.timings["rerank"] >= 50
     assert result.timings["total"] >= result.timings["rerank"]

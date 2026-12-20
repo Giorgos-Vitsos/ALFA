@@ -30,6 +30,7 @@ class GoldSpan:
     file_path: Path
     char_start:int
     char_end: int
+    text:str=""
     sha256: str = "" 
 
 @dataclass
@@ -41,6 +42,8 @@ class Query:
     text: str
     gold: list[GoldSpan]
     author: str
+    language:str=""
+    created:str=""
     key_term: str | None = None
     key_term_loc: str | None = None
 
