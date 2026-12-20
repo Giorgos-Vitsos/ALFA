@@ -129,6 +129,11 @@
 #   vector_cache: data/vectors.db          # keeps the vectors, so the same text is not computed again
 #   query_log: data/queries.txt            # keeps the questions you ask, "" to keep none
 
+## -- Questions for the evaluation --
+
+# eval:
+#   queries: data/queries.jsonl            # the questions you write with: alfa label
+
 ## -- Random (for experiments) --
 
 # seed: 14

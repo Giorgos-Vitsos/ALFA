@@ -149,6 +149,10 @@ class IndexConfig:
     vector_cache:str="data/vectors.db"
 
 @dataclass(frozen=True)
+class EvalConfig:
+    queries:str="data/queries.jsonl"
+
+@dataclass(frozen=True)
 class Config:
     seed: int = 14
     corpus: CorpusConfig = field(default_factory=CorpusConfig)
@@ -160,6 +164,7 @@ class Config:
     ocr: OCRConfig= field(default_factory=OCRConfig)
     ingest: IngestConfig=field(default_factory=IngestConfig)
     index: IndexConfig=field(default_factory=IndexConfig)
+    eval: EvalConfig=field(default_factory=EvalConfig)
 
 def merge_list(defaults:list[str],value,name:str)->list[str]:
     if isinstance(value,list):
@@ -197,7 +202,7 @@ def merge_list(defaults:list[str],value,name:str)->list[str]:
 def load_config(path: str | Path)->Config:
     with open(path,encoding="utf-8") as f:
         data=yaml.safe_load(f) or {}
-    allowed=["seed","corpus","chunking","models","retrieval","llm","context","ocr","ingest","index"]
+    allowed=["seed","corpus","chunking","models","retrieval","llm","context","ocr","ingest","index","eval"]
     for key in data:
         if key not in allowed:
             raise ValueError(f"unknown config section {key}")
@@ -221,5 +226,6 @@ def load_config(path: str | Path)->Config:
         context=ContextConfig(**data.get("context",{})),
         ocr=OCRConfig(**data.get("ocr",{})),
         ingest=IngestConfig(**data.get("ingest",{})),
-        index=IndexConfig(**data.get("index",{}))
+        index=IndexConfig(**data.get("index",{})),
+        eval=EvalConfig(**data.get("eval",{}))
     )

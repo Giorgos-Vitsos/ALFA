@@ -53,6 +53,13 @@ def main(argv:list[str]|None=None):
     ask_cmd=commands.add_parser("ask",help="answer a question from your files, with the sources")
     ask_cmd.add_argument("config",type=Path)
     ask_cmd.add_argument("question",nargs="*")
+    label_cmd=commands.add_parser("label",help="write questions with their answers, for the evaluation")
+    label_cmd.add_argument("config",type=Path)
+    label_cmd.add_argument("--author",default=None,help="who writes the questions, without it you are asked")
+    label_other=label_cmd.add_mutually_exclusive_group()
+    label_other.add_argument("--list",action="store_true",default=False,help="print the questions and how many of each kind")
+    label_other.add_argument("--check",action="store_true",default=False,help="check that every answer is still in its place")
+    label_other.add_argument("--delete",metavar="ID",default=None,help="delete a question, for example q012")
 
     args=parser.parse_args(argv)
     if args.command=="scan":
@@ -75,6 +82,8 @@ def main(argv:list[str]|None=None):
         run_search(args,parser)
     elif args.command=="ask":
         run_ask(args,parser)
+    elif args.command=="label":
+        run_label(args,parser)
 
 def run_show(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     from rag_fs.ingest.quality import quality_reasons
@@ -389,6 +398,38 @@ def run_ask(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
                 answer_question(retriever,mode,question,chunks,files,config,parser,memory)
     except (EOFError,KeyboardInterrupt):
         print()
+
+def run_label(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
+    from rag_fs.eval.label import check_queries,load_queries,save_queries
+    from rag_fs.eval.label_cli import label_questions,print_queries
+    config=load_config(args.config)
+    path=Path(config.eval.queries)
+    queries=load_queries(path)
+    if args.list:
+        print_queries(queries)
+        return
+    if args.delete is not None:
+        left=[query for query in queries if query.qid!=args.delete]
+        if len(left)==len(queries):
+            parser.error(f"no question {args.delete} in {path}")
+        save_queries(left,path)
+        for query in queries:
+            if query.qid==args.delete:
+                print(f"deleted {query.qid}: {query.text}")
+        return
+    documents=Path(config.ingest.documents)
+    if not documents.is_file():
+        parser.error("no parsed text, run ingest first")
+    docs=load_jsonl(Document,documents)
+    if args.check:
+        problems=check_queries(queries,docs)
+        for problem in problems:
+            print(problem)
+        print(f"{len(queries)} questions, {len(problems)} problems")
+        if problems:
+            sys.exit(1)
+        return
+    label_questions(docs,path,args.author)
 
 def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files:dict[Path,str],config:Config,parser:argparse.ArgumentParser,memory)->None:
     from rag_fs.generate.citations import check_citations

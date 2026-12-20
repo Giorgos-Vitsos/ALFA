@@ -6,6 +6,8 @@ from rag_fs.models import Document,GoldSpan,Query,load_jsonl,save_jsonl
 from rag_fs.generate.context import widen_start,widen_end
 from pathlib import Path
 
+TYPES=("prose","lexical","structured","standalone")
+
 @dataclass
 class Match:
     document:Document
@@ -102,3 +104,54 @@ def save_queries(queries:list[Query],path):
     temp=path.with_name(path.name+".temp")
     save_jsonl(queries,temp)
     temp.replace(path)
+
+def key_term_place(key_term:str,gold:list[GoldSpan])->str|None:#where gold is located
+    in_text=any(find_text(fold(span.text),key_term) for span in gold)
+    in_path=any(find_text(fold(span.file_path.as_posix()),key_term.replace("\\","/")) for span in gold)
+    if in_text and in_path:
+        return "both"
+    if in_text:
+        return "content"
+    if in_path:
+        return "path"
+    return None
+
+def missing_types(queries:list[Query])->dict[str,list[str]]:
+    written={}
+    for query in queries:
+        written.setdefault(query.topic_id,set()).add(query.evidence_type)
+    missing={}
+    for topic in sorted(written):
+        types=[kind for kind in TYPES[:3] if kind not in written[topic]]#check if a topic has all types
+        if types:
+            missing[topic]=types
+    return missing
+
+def check_queries(queries:list[Query],documents:Iterable[Document])->list[str]:
+    by_path={doc.file_path:doc for doc in documents}
+    problems=[]
+    seen=set()
+    for query in queries:
+        if query.qid in seen:#duplicate qid
+            problems.append(f"{query.qid}: more than one question has this number")
+        seen.add(query.qid)
+        if not query.gold:
+            problems.append(f"{query.qid}: no answer")
+        for span in query.gold:
+            problem=check_span(span,by_path.get(span.file_path))
+            if problem:
+                problems.append(f"{query.qid}: {problem}")
+        if query.evidence_type=="lexical" and (not query.key_term or key_term_place(query.key_term,query.gold)!=query.key_term_loc or query.key_term_loc is None):
+            problems.append(f"{query.qid}: the key term {query.key_term} is not where it was")
+    return problems
+
+def check_span(span:GoldSpan,doc:Document|None)->str:
+    if doc is None:
+        return f"{span.file_path} is not in the documents"
+    if doc.sha256!=span.sha256:
+        return f"{span.file_path} changed after the question was written"
+    if not 0<=span.char_start<span.char_end<=len(doc.raw_text):
+        return f"the answer is outside of {span.file_path}"
+    if doc.raw_text[span.char_start:span.char_end]!=span.text:
+        return f"the text of {span.file_path} is not the same at the answer"
+    return ""
