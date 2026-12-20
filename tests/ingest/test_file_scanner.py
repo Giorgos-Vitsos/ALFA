@@ -394,6 +394,7 @@ def test_scan_hashes_a_changed_file(two_files, change):
 def test_scan_known_is_by_path(two_files):
     root, hashed = two_files
     info = (root / "a.txt").stat()
+    os.utime(root / "b.txt", (info.st_atime, info.st_mtime + 10))
     scan(CorpusConfig(roots=[root]), {root / "b.txt": (info.st_size, info.st_mtime, FAKE_SHA)})
     assert sorted(hashed) == ["a.txt", "b.txt"]
 
