@@ -3,7 +3,7 @@ from datetime import date
 from itertools import islice
 import re
 import readline#used for arrow keys
-from rag_fs.eval.label import TYPES,Match,around,find_answer,find_text,fold,key_term_place,load_queries,make_span,missing_types,next_qid,save_queries,search_documents
+from rag_fs.eval.label import TYPES,Match,around,find_answer,EMPTY_FILE,find_text,fold,key_term_place,load_queries,make_span,missing_types,next_qid,save_queries,search_documents,search_files
 from rag_fs.index.greeklish import GREEK
 from rag_fs.models import Document,GoldSpan,Query
 
@@ -118,21 +118,33 @@ def ask_gold(documents:list[Document],folded:list[str])->list[GoldSpan]:
             if not words:
                 return gold
         else:
-            words=read("search: ")
+            words=read("search words in the files (or file: NAME for a file without text): ")
             if not words:
                 continue
-        match=choose_match(documents,folded,words)
-        if match is None:
-            continue
-        span=ask_answer(match)
+        if words.lower().startswith("file:"):#the whole file is the anwser
+            match=choose_match(search_files(documents,words[5:]))
+            if match is None:
+                continue
+            if match.document.sha256==EMPTY_FILE:
+                print("this file is empty, it cannot be an answer")
+                continue
+            if match.document.raw_text.strip():
+                print("this file has text, search for the answer inside it")
+                continue
+            span=make_span(match)
+        else:
+            match=choose_match(search_documents(documents,folded,words))
+            if match is None:
+                continue
+            span=ask_answer(match)
         if span in gold:
             print("this one is already in")
         else:
             gold.append(span)
 
-def choose_match(documents:list[Document],folded:list[str],words:str)->Match|None:
-    found=search_documents(documents,folded,words)
-    shown=show_more(found,[])
+def choose_match(found)->Match|None:
+    shown=[]
+    show_more(found,shown)
     if not shown:
         print("nothing found")
         return None
@@ -153,7 +165,12 @@ def show_more(found,shown:list[Match])->list[Match]:
     for match in page:
         shown.append(match)
         print(f"{len(shown):3}. {match.document.file_path}")
-        print(f"     {around(match.document.raw_text,match.start,match.end)}")#the text around the result
+        if match.start<match.end:
+            print(f"     {around(match.document.raw_text,match.start,match.end)}")#the text around the result
+        elif match.document.raw_text.strip():
+            print(f"     ({len(match.document.raw_text)} characters)")
+        else:
+            print("     (no text)")
     return page
 
 def ask_answer(match:Match)->GoldSpan:

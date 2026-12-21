@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from helpers.cli import cli, fails, run
-from rag_fs.eval.label import load_queries, save_queries
+from rag_fs.eval.label import EMPTY_FILE, load_queries, save_queries
 from rag_fs.ingest.file_scanner import file_sha256
 from rag_fs.models import Document, GoldSpan, Query, save_jsonl
 
@@ -23,6 +23,8 @@ def doc(path, text):
 DOCS = [doc("home/notice.pdf", NOTICE), doc("my_notes.txt", NOTES), doc("empty.pdf", "")]
 DOCS += [doc(f"many/{i:02}.txt", MANY) for i in range(5)]
 DOCS += [doc("Docs/Report.TXT", "The code is X-12 for the heating.")]
+DOCS += [doc("photos/sum_even.png", ""), doc("photos/Λογική IMG_1.jpg", "  \n "), doc("photos/sum_even copy.png", "")]
+DOCS += [replace(doc("old/empty_notes.txt", ""), sha256=EMPTY_FILE)]
 
 
 @pytest.fixture
@@ -197,6 +199,52 @@ def test_label_no_documents(here, capsys):
     assert "ingest" in fails(capsys, "label", here / "exp.yaml")
 
 
+# a file without text is found by its name, and the whole file is the answer
+def whole(path):
+    return GoldSpan(Path(path), 0, 0, text="", sha256=f"sha of {path}")
+
+
+@pytest.mark.parametrize("search", ["file: sum_even", "File:SUM_EVEN", "file:  photos\\sum_even.png", "FILE: photos/sum"])
+def test_label_whole_file(labels, here, capsys, monkeypatch, search):
+    out = label(capsys, monkeypatch, labels, "Where is the sum exercise?", "1", "prose", "en", search, "1", "")
+    assert saved(here)[0].gold == [whole("photos/sum_even.png")]
+    assert "photos/sum_even.png" in out and "no text" in out
+    assert ("photos/sum_even copy.png" in out) == (".png" not in search)
+
+
+@pytest.mark.parametrize("search, shown", [("file: λογικη", "photos/Λογική IMG_1.jpg"), ("file: img_1", "photos/Λογική IMG_1.jpg")])
+def test_label_whole_file_greek_name(labels, here, capsys, monkeypatch, search, shown):
+    label(capsys, monkeypatch, labels, *ASK, search, "1", "")
+    assert saved(here)[0].gold == [whole(shown)]
+
+
+# a file with text is shown by its name too, but its answer is a part of its text; an empty file is no answer
+@pytest.mark.parametrize("refused", [["file: notice", "1"], ["file: empty_notes", "1"], ["file: zzzz"], ["file:"]])
+def test_label_whole_file_refused(labels, here, capsys, monkeypatch, refused):
+    out = label(capsys, monkeypatch, labels, *ASK, *refused, *FIND)
+    assert answers(saved(here)[0]) == [("home/notice.pdf", "17:00")]
+    assert "(42 characters)" in out or refused[0] != "file: notice"
+
+
+# the empty file is known by the real sha256 of 0 bytes, as ingest makes it
+def test_empty_file_sha(here):
+    (here / "nothing.txt").write_bytes(b"")
+    assert EMPTY_FILE == file_sha256(here / "nothing.txt")
+
+
+# a name and a text answer can be together, and the same file counts once
+def test_label_whole_file_and_text(labels, here, capsys, monkeypatch):
+    label(capsys, monkeypatch, labels, *ASK, "file: sum_even", "2", "θερμανση", "1", "17:00", "file: sum_even", "2", "")
+    assert saved(here)[0].gold[0] == whole("photos/sum_even copy.png") and len(saved(here)[0].gold) == 2
+
+
+# a lexical question can have its word only in the name of the file
+def test_label_whole_file_key_term(labels, here, capsys, monkeypatch):
+    label(capsys, monkeypatch, labels, "Where is sum_even?", "1", "lexical", "en", "sum_even", "file: sum_even", "1", "")
+    query, = saved(here)
+    assert (query.key_term, query.key_term_loc, query.gold) == ("sum_even", "path", [whole("photos/sum_even.png")])
+
+
 # --- looking at the questions that are written ---
 
 def query(qid, topic="t01", kind="prose", language="en", path="home/notice.pdf", text=NOTICE, start=0, end=5, **gold):
@@ -225,8 +273,10 @@ def test_label_list(labels, here, capsys):
 
 def test_label_check_all_right(labels, here, capsys):
     before = written(here, query("q001"), query("q002", path="my_notes.txt", text=NOTES, end=len(NOTES)),
-                     replace(query("q003", kind="lexical"), key_term="notice", key_term_loc="path"))
-    assert "3 questions" in run(capsys, "label", labels, "--check").out
+                     replace(query("q003", kind="lexical"), key_term="notice", key_term_loc="path"),
+                     query("q004", path="photos/sum_even.png", text="", end=0),
+                     query("q005", path="photos/Λογική IMG_1.jpg", text="", end=0))
+    assert "5 questions" in run(capsys, "label", labels, "--check").out
     assert file_sha256(here / "out" / "questions.jsonl") == before
 
 
@@ -237,6 +287,11 @@ def test_label_check_all_right(labels, here, capsys):
     (query("q002", end=len(NOTICE) + 1), "outside"),
     (query("q002", start=-5, end=-1), "outside"),
     (query("q002", start=5, end=5), "outside"),
+    (query("q002", start=0, end=0), "has text"),
+    (query("q002", path="photos/sum_even.png", text="", start=0, end=0, sha256="other"), "changed"),
+    (replace(query("q002"), gold=[replace(whole("photos/sum_even.png"), text="x")]), "outside"),
+    (query("q002", path="photos/sum_even.png", text="", start=0, end=1), "outside"),
+    (query("q002", path="old/empty_notes.txt", text="", start=0, end=0, sha256=EMPTY_FILE), "empty"),
     (query("q001"), "q001"),
     (Query("q002", "t01", "prose", "", "question", [], "maria"), "no answer"),
     (replace(query("q002", kind="lexical"), key_term="heating", key_term_loc="content"), "heating"),

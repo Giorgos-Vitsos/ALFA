@@ -1,3 +1,4 @@
+import hashlib
 import re
 from collections.abc import Iterable
 from rag_fs.index.tokenizer import normalize
@@ -7,6 +8,7 @@ from rag_fs.generate.context import widen_start,widen_end
 from pathlib import Path
 
 TYPES=("prose","lexical","structured","standalone")
+EMPTY_FILE=hashlib.sha256(b"").hexdigest()#sha256 of 0 bytes
 
 @dataclass
 class Match:
@@ -40,6 +42,11 @@ def search_documents(documents:Iterable[Document],folded,words:str,per_file:int=
         found=find_text(text,words)
         for match in found[:per_file]:
             yield Match(doc,match[0],match[1])
+
+def search_files(documents:Iterable[Document],words:str):#the file name is the match
+    for doc in documents:
+        if find_text(fold(doc.file_path.as_posix()),words.replace("\\","/")):
+            yield Match(doc,0,0)
 
 def around(text, start, end, width=100)->str:
     new_start=widen_start(text,start,width)
@@ -150,6 +157,12 @@ def check_span(span:GoldSpan,doc:Document|None)->str:
         return f"{span.file_path} is not in the documents"
     if doc.sha256!=span.sha256:
         return f"{span.file_path} changed after the question was written"
+    if span.char_start==span.char_end==0 and not span.text:#the whole file
+        if span.sha256==EMPTY_FILE:
+            return f"{span.file_path} is empty, it cannot be an answer"
+        if doc.raw_text.strip():
+            return f"{span.file_path} has text, the answer must be a part of it"
+        return ""
     if not 0<=span.char_start<span.char_end<=len(doc.raw_text):
         return f"the answer is outside of {span.file_path}"
     if doc.raw_text[span.char_start:span.char_end]!=span.text:
