@@ -1,4 +1,5 @@
 import hashlib
+import random
 import re
 from collections.abc import Iterable
 from rag_fs.index.tokenizer import normalize
@@ -168,3 +169,24 @@ def check_span(span:GoldSpan,doc:Document|None)->str:
     if doc.raw_text[span.char_start:span.char_end]!=span.text:
         return f"the text of {span.file_path} is not the same at the answer"
     return ""
+
+def split_topics(queries:list[Query],seed:int)->None:
+    rng=random.Random(seed)
+    topic_split={}
+    for query in queries:
+        if query.split:
+            topic_split[query.topic_id]=query.split#so we dont change something on accident
+    new_topics=[]
+    for query in queries:
+        if query.topic_id not in topic_split and query.topic_id not in new_topics:#each topic once
+            new_topics.append(query.topic_id)
+    lucky=0
+    for i,topic in enumerate(new_topics):
+        if i%4==0:#new every 4
+            lucky=rng.randrange(4)
+        if i%4==lucky:
+            topic_split[topic]="dev"
+        else:
+            topic_split[topic]="test"
+    for query in queries:
+        query.split=topic_split[query.topic_id]

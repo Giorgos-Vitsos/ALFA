@@ -327,3 +327,44 @@ def test_label_nothing_written_yet(labels, here, capsys, option):
 
 def test_label_one_option_at_a_time(labels, capsys):
     assert "--check" in fails(capsys, "label", labels, "--list", "--check")
+    assert "--split" in fails(capsys, "label", labels, "--list", "--split")
+
+
+# --- dev and test ---
+
+def many_topics(count):
+    return [query(f"q{3 * i + j:03d}", f"t{i + 1:02d}") for i in range(count) for j in (1, 2, 3)]
+
+
+def test_label_split(labels, here, capsys):
+    written(here, *many_topics(8))
+    out = run(capsys, "label", labels, "--split").out
+    assert "dev: 2 topics, 6 questions" in out and "test: 6 topics, 18 questions" in out
+    queries = saved(here)
+    assert [replace(q, split="") for q in queries] == many_topics(8)
+    assert [q.split for q in queries].count("dev") == 6
+    before = file_sha256(here / "out" / "questions.jsonl")
+    assert run(capsys, "label", labels, "--split").out == out  # a second time it changes nothing
+    assert file_sha256(here / "out" / "questions.jsonl") == before
+
+
+def test_label_split_uses_the_seed_of_the_yaml(labels, here, capsys):
+    text = labels.read_text(encoding="utf-8")
+    found = set()
+    for seed in range(10):
+        written(here, *many_topics(8))
+        labels.write_text(f"seed: {seed}\n{text}", encoding="utf-8")
+        run(capsys, "label", labels, "--split")
+        found.add(tuple(q.split for q in saved(here)))
+    assert len(found) > 1
+
+
+def test_label_split_does_not_need_the_documents(labels, here, capsys):
+    written(here, *many_topics(4))
+    (here / "documents.jsonl").unlink()
+    assert "dev: 1 topics, 3 questions" in run(capsys, "label", labels, "--split").out
+
+
+def test_label_split_without_questions(labels, here, capsys):
+    assert "no questions" in fails(capsys, "label", labels, "--split")
+    assert not (here / "out").exists()

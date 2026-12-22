@@ -59,6 +59,7 @@ def main(argv:list[str]|None=None):
     label_other=label_cmd.add_mutually_exclusive_group()
     label_other.add_argument("--list",action="store_true",default=False,help="print the questions and how many of each kind")
     label_other.add_argument("--check",action="store_true",default=False,help="check that every answer is still in its place")
+    label_other.add_argument("--split",action="store_true",default=False,help="put every topic in dev (to choose the settings) or test (for the final numbers)")
     label_other.add_argument("--delete",metavar="ID",default=None,help="delete a question, for example q012")
 
     args=parser.parse_args(argv)
@@ -402,13 +403,22 @@ def run_ask(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
         print()
 
 def run_label(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
-    from rag_fs.eval.label import check_queries,load_queries,save_queries
+    from rag_fs.eval.label import check_queries,load_queries,save_queries,split_topics
     from rag_fs.eval.label_cli import label_questions,print_queries
     config=load_config(args.config)
     path=Path(config.eval.queries)
     queries=load_queries(path)
     if args.list:
         print_queries(queries)
+        return
+    if args.split:
+        if not queries:
+            parser.error(f"no questions in {path}")
+        split_topics(queries,config.seed)
+        save_queries(queries,path)
+        for name in ("dev","test"):
+            part=[query for query in queries if query.split==name]
+            print(f"{name}: {len({query.topic_id for query in part})} topics, {len(part)} questions")
         return
     if args.delete is not None:
         left=[query for query in queries if query.qid!=args.delete]
