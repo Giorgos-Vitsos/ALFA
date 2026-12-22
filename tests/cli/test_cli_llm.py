@@ -2,6 +2,8 @@
 import io
 import json
 import socket
+from dataclasses import replace
+from datetime import datetime
 
 import pytest
 
@@ -62,6 +64,15 @@ def test_what_the_llm_reads(here, capsys, llm_server):
     assert user["content"] == ('<source id="1" file="src/retriever.py">\n' + CODE.text + "\n</source>\n\n"
                                '<source id="2" file="my notes.txt">\n' + NOTES.text + "\n</source>\n\n"
                                "Question: retriever")
+
+
+def test_llm_reads_when_each_file_was_changed(here, capsys, llm_server):
+    days = {CODE.file_path: datetime(2024, 10, 31, 0, 10), NOTES.file_path: datetime(2021, 2, 13, 12, 0)}
+    documents = [replace(d, last_modified=days[d.file_path].timestamp()) if d.file_path in days else d for d in DOCUMENTS]
+    ask(capsys, llm_setup(here, llm_server, documents), "retriever")
+    content = llm_server.requests[0][2]["messages"][1]["content"]
+    assert '<source id="1" file="src/retriever.py" modified="2024-10-31">\n' in content
+    assert '<source id="2" file="my notes.txt" modified="2021-02-13">\n' in content
 
 
 def test_question_is_cleaned(here, capsys, llm_server):

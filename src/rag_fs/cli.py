@@ -377,15 +377,17 @@ def run_ask(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     if not documents.is_file():
         parser.error("no parsed text, run ingest first")
     files={}
+    modified={}
     for doc in load_jsonl(Document,documents):
         files[doc.file_path]=doc.raw_text
+        modified[doc.file_path]=doc.last_modified
     retriever,mode,chunks=load_search(config,parser,config.retrieval.top_k,None,None,True)
     from rag_fs.generate.memory import Memory
     memory=Memory(config.context.history,config.context.history_chars)
     if config.llm.provider=="none":
         print("there is no llm in the config, so only the sources are shown (see llm in configs/example.yaml)",file=sys.stderr)
     if question:#single question
-        answer_question(retriever,mode,question,chunks,files,config,parser,memory)
+        answer_question(retriever,mode,question,chunks,files,modified,config,parser,memory)
         return
     print("ctrl+d to stop, /clear to start a new conversation")
     try:
@@ -395,7 +397,7 @@ def run_ask(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
                 memory.clear()
                 print("the conversation was forgotten")
             elif question:
-                answer_question(retriever,mode,question,chunks,files,config,parser,memory)
+                answer_question(retriever,mode,question,chunks,files,modified,config,parser,memory)
     except (EOFError,KeyboardInterrupt):
         print()
 
@@ -431,7 +433,7 @@ def run_label(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
         return
     label_questions(docs,path,args.author)
 
-def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files:dict[Path,str],config:Config,parser:argparse.ArgumentParser,memory)->None:
+def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files:dict[Path,str],modified:dict[Path,float],config:Config,parser:argparse.ArgumentParser,memory)->None:
     from rag_fs.generate.citations import check_citations
     from rag_fs.generate.context import build_sources
     from rag_fs.generate.llm import LLMError,ask
@@ -441,7 +443,7 @@ def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files
     result=retriever.search(memory.search_text(question),mode)#with the questions before, for "and where?"
     log_question(question,config.index.query_log)#what the user wrote
     try:
-        sources=build_sources(result.final,chunks,files,config.context)
+        sources=build_sources(result.final,chunks,files,config.context,modified)
     except ValueError as e:
         parser.error(str(e))
     asked=question

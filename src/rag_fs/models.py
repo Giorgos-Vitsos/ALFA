@@ -63,6 +63,7 @@ class Source:
     char_start:int
     char_end:int
     text:str
+    last_modified:float|None=None
 
 @dataclass
 class RetrievalResult:

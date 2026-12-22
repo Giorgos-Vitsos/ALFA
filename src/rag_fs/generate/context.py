@@ -64,7 +64,7 @@ def join_files(places:list[tuple[Path,int,int]])->list[tuple[Path,int,int]]:#joi
 def total_chars(places:list[tuple[Path,int,int]])->int:#text that is in two places counts once
     return sum(end-start for _,start,end in join_files(places))
 
-def build_sources(hits:list[Hit],chunks:dict[str,Chunk],texts:dict[Path,str],config:ContextConfig)->list[Source]:
+def build_sources(hits:list[Hit],chunks:dict[str,Chunk],texts:dict[Path,str],config:ContextConfig,modified:dict[Path,float]|None=None)->list[Source]:
     places=[]
     wide=[]#the chunks we can use with their texts
     seen={}
@@ -89,6 +89,8 @@ def build_sources(hits:list[Hit],chunks:dict[str,Chunk],texts:dict[Path,str],con
         if total_chars(wider)<=config.max_chars:
             places=wider
     sources=[]
+    if modified is None:
+        modified={}
     for number,(path,start,end) in enumerate(join_files(places),start=1):
-        sources.append(Source(number=number,file_path=path,char_start=start,char_end=end,text=texts[path][start:end]))
+        sources.append(Source(number=number,file_path=path,char_start=start,char_end=end,text=texts[path][start:end],last_modified=modified.get(path)))
     return sources

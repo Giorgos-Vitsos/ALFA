@@ -5,14 +5,16 @@ reading_order(sources) -> sources
     end of a long text with more attention than the middle. The numbers of the sources do not change.
 
 source_block(source) -> text
-    <source id="1" file="home/bills.txt">
+    <source id="1" file="home/bills.txt" modified="2024-10-31">
     the text of the source
     </source>
+    modified is the day the file was last changed, in local time. It is left out when it is not known (None or 0).
 
 build_messages(question, sources, past=[]) -> [{"role": "system", "content": rules}, {"role": "user", "content": ...}]
     The user message has the earlier conversation (if any), the sources in reading order and then the question,
     with an empty line between them.
 """
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -62,6 +64,46 @@ def test_file_without_text_says_so(text):
     # an image without words is found by its name, an empty block would look like a mistake
     assert source_block(source(1, text, "photos/cat.jpg")) == (
         '<source id="1" file="photos/cat.jpg">\n(no text in this file)\n</source>')
+
+
+# ---------- when the file was changed ----------
+
+# a day and time of the clock of this computer, as the file system gives it
+def seconds(*when):
+    return datetime(*when).timestamp()
+
+
+def dated(modified):
+    return Source(number=1, file_path=Path("home/bills.txt"), char_start=0, char_end=4, text="64 €", last_modified=modified)
+
+
+@cases("when, day", {
+    "noon": ((2024, 10, 31, 12, 0), "2024-10-31"),
+    "one digit": ((2023, 2, 6, 9, 5), "2023-02-06"),
+    "just after midnight": ((2024, 10, 31, 0, 10), "2024-10-31"),
+    "just before midnight": ((2024, 10, 31, 23, 50), "2024-10-31"),
+    "summer time": ((2024, 7, 15, 0, 10), "2024-07-15"),
+    "leap day": ((2024, 2, 29, 18, 0), "2024-02-29"),
+    "old file": ((1997, 7, 2, 11, 59), "1997-07-02"),
+})
+def test_block_has_the_day_the_file_was_changed(when, day):
+    assert source_block(dated(seconds(*when))) == f'<source id="1" file="home/bills.txt" modified="{day}">\n64 €\n</source>'
+
+
+@cases("modified", {"not given": None, "zero": 0.0})
+def test_unknown_day_is_left_out(modified):
+    # 0 would be shown as 1970-01-01, and the LLM would believe it
+    assert source_block(dated(modified)) == '<source id="1" file="home/bills.txt">\n64 €\n</source>'
+
+
+def test_file_without_text_still_has_its_day():
+    photo = Source(1, Path("photos/cat.jpg"), 0, 0, "", last_modified=seconds(2021, 2, 13, 12, 0))
+    assert source_block(photo) == '<source id="1" file="photos/cat.jpg" modified="2021-02-13">\n(no text in this file)\n</source>'
+
+
+def test_rules_explain_the_day():
+    # without a rule, the LLM may take it for the day of a bill or an exam
+    assert "modified" in RULES
 
 
 # ---------- all the messages ----------

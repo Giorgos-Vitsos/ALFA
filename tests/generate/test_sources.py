@@ -1,10 +1,11 @@
 """build_sources: from the chunks that the search found to the numbered sources that the LLM reads.
 
-build_sources(hits, chunks, texts, config) -> [Source]
+build_sources(hits, chunks, texts, config, modified=None) -> [Source]
     hits    best first, as the retriever gives them
     chunks  chunk_id -> Chunk
     texts   file_path -> the whole text of the file
     config  margin and whole_file are for widen, max_chars is the limit for all the sources together
+    modified  file_path -> when the file was last changed (seconds); a file that is not there gets None
 
 Every chunk gets a place first, and only then the space that is left goes to the text around them, best first.
 """
@@ -22,14 +23,14 @@ ROWS = "".join(f"row {i:02d}\n" for i in range(50))  # 50 lines, 7 characters ea
 
 
 # the chunks are given as (path, start, end), best first
-def sources_of(places, texts, margin=0, whole_file=0, max_chars=10_000):
+def sources_of(places, texts, margin=0, whole_file=0, max_chars=10_000, **more):
     texts = {Path(path): text for path, text in texts.items()}
     chunks = {}
     for path, start, end in places:
         chunk_id = f"{path}#{start}-{end}"
         chunks[chunk_id] = Chunk(chunk_id, Path(path), start, end, texts[Path(path)][start:end], "", "prose", "naive")
     hits = [Hit(chunk_id, chunk.file_path, 1.0) for chunk_id, chunk in chunks.items()]
-    return build_sources(hits, chunks, texts, ContextConfig(margin=margin, whole_file=whole_file, max_chars=max_chars))
+    return build_sources(hits, chunks, texts, ContextConfig(margin=margin, whole_file=whole_file, max_chars=max_chars), **more)
 
 
 def places_of(sources):
@@ -62,6 +63,25 @@ def test_sources_are_numbered_from_the_best():
     texts = {"b.txt": "bbb", "a.txt": "aaa", "c.txt": "ccc"}
     sources = sources_of([("b.txt", 0, 3), ("a.txt", 0, 3), ("c.txt", 0, 3)], texts)
     assert [(source.number, source.text) for source in sources] == [(1, "bbb"), (2, "aaa"), (3, "ccc")]
+
+
+# ---------- when each file was changed ----------
+
+def test_each_source_has_the_time_of_its_own_file():
+    texts = {"b.txt": "bbb", "a.txt": "aaa", "c.txt": "ccc"}
+    modified = {Path("a.txt"): 100.5, Path("b.txt"): 200.0, Path("other.txt"): 300.0}
+    sources = sources_of([("b.txt", 0, 3), ("a.txt", 0, 3), ("c.txt", 0, 3)], texts, modified=modified)
+    assert [(source.file_path.name, source.last_modified) for source in sources] == [("b.txt", 200.0), ("a.txt", 100.5), ("c.txt", None)]
+
+
+def test_two_sources_of_one_file_have_the_same_time():
+    sources = sources_of([("a.txt", 0, 6), ("a.txt", 280, 286)], {"a.txt": ROWS}, modified={Path("a.txt"): 100.5})
+    assert [source.last_modified for source in sources] == [100.5, 100.5]
+
+
+def test_times_are_not_required():
+    source, = sources_of([("a.txt", 0, 3)], {"a.txt": "aaa"})
+    assert source.last_modified is None
 
 
 # ---------- chunks of the same file ----------
