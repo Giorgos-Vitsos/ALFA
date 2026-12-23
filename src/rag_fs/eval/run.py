@@ -88,7 +88,7 @@ def print_table(title:str,rows:list[dict],pool_size:int)->None:
 def run_files(folder,name:str)->tuple[Path,Path]:#decides the location
     return Path(folder)/f"{name}.csv",Path(folder)/f"{name}.yaml"
 
-def save_run(rows:list[dict],config:Config,folder,name:str,notes:list[str])->Path
+def save_run(rows:list[dict],config:Config,folder,name:str,notes:list[str])->Path:
     csv_path,yaml_path=run_files(folder,name)
     csv_path.parent.mkdir(parents=True,exist_ok=True)
     settings=json.loads(json.dumps(asdict(config),default=str))#everything becomes correct type
