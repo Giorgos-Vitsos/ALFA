@@ -298,6 +298,7 @@ Every command is `alfa COMMAND CONFIG`, and `--help` shows its options.
 | `ask "QUESTION"` | answers in words with the LLM; without a question it keeps asking for one |
 | `show FILE` | prints the text of a file, as it was read |
 | `label` | asks you for questions and their answers, to measure the search with |
+| `eval` | searches those questions in every way, and shows how often the right text was found |
 | `freeze`, `verify` | save the list of files, and check later that none changed |
 
 | Option of `search` | What it does |

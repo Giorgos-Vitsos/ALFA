@@ -151,6 +151,7 @@ class IndexConfig:
 @dataclass(frozen=True)
 class EvalConfig:
     queries:str="data/queries.jsonl"
+    results:str="results"
 
 @dataclass(frozen=True)
 class Config:

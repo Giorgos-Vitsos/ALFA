@@ -61,6 +61,12 @@ def main(argv:list[str]|None=None):
     label_other.add_argument("--check",action="store_true",default=False,help="check that every answer is still in its place")
     label_other.add_argument("--split",action="store_true",default=False,help="put every topic in dev (to choose the settings) or test (for the final numbers)")
     label_other.add_argument("--delete",metavar="ID",default=None,help="delete a question, for example q012")
+    eval_cmd=commands.add_parser("eval",help="search the questions of label in every way and measure how often the answer is found")
+    eval_cmd.add_argument("config",type=Path)
+    eval_cmd.add_argument("--split",choices=["dev","test"],default="dev",help="dev to choose the settings, test only once for the final numbers")
+    eval_cmd.add_argument("--mode",choices=["bm25","dense","hybrid"],default=None,help="without it, all three")
+    eval_cmd.add_argument("--rerank",action=argparse.BooleanOptionalAction,default=None,help="without it, both with and without the reranker")
+    eval_cmd.add_argument("--name",default=None,help="name of the files with the results, without it the split and the time")
 
     args=parser.parse_args(argv)
     if args.command=="scan":
@@ -85,6 +91,8 @@ def main(argv:list[str]|None=None):
         run_ask(args,parser)
     elif args.command=="label":
         run_label(args,parser)
+    elif args.command=="eval":
+        run_eval(args,parser)
 
 def run_show(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     from rag_fs.ingest.quality import quality_reasons
@@ -442,6 +450,74 @@ def run_label(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
             sys.exit(1)
         return
     label_questions(docs,path,args.author)
+
+def run_eval(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
+    from dataclasses import replace
+    from datetime import datetime
+    from rag_fs.eval.label import check_queries,load_queries
+    from rag_fs.eval.rows import K
+    from rag_fs.eval.run import evaluate,print_summary,right_chunks,run_files,save_run
+    from rag_fs.retrieve.retriever import MODES,Retriever
+
+    config=load_config(args.config)
+    strategy=config.chunking.strategy
+    top_k=config.retrieval.top_k
+    if type(top_k) is not int or top_k<K:
+        parser.error(f"retrieval.top_k in yaml should be a whole number, at least {K}, because the metrics look at the first {K}")
+    name=args.name
+    if name is None:
+        name=f"{args.split}-{strategy}-{datetime.now():%Y-%m-%d-%H%M%S}"
+    if not name.strip() or name in (".","..") or Path(name).name!=name:
+        parser.error("--name should be a name and not a path")
+    for path in run_files(config.eval.results,name):
+        if path.exists():
+            parser.error(f"{path} exists, use another --name")
+    queries_path=Path(config.eval.queries)
+    queries=load_queries(queries_path)
+    if not queries:
+        parser.error(f"no questions in {queries_path}, write some with label")
+    no_split=[query.qid for query in queries if not query.split]
+    if no_split:
+        parser.error(f"{', '.join(no_split)} not in dev or test yet, run label with --split")
+    documents=Path(config.ingest.documents)
+    if not documents.is_file():
+        parser.error("no parsed text, run ingest first")
+    docs=load_jsonl(Document,documents)
+    problems=check_queries(queries,docs)
+    if problems:
+        parser.error("the questions have problems:\n"+"\n".join(problems))
+    queries=[query for query in queries if query.split==args.split]
+    if not queries:
+        parser.error(f"no {args.split} questions in {queries_path}")
+    modes=[args.mode] if args.mode else MODES
+    reranks=[False,True] if args.rerank is None else [args.rerank]
+    retriever,_,chunks=load_search(config,parser,top_k,modes[-1],reranks[-1],True)
+    try:
+        right=right_chunks(queries,list(chunks.values()),docs)
+    except ValueError as e:
+        parser.error(str(e))
+    plain=Retriever(replace(retriever.config,rerank=False),retriever.index,retriever.vectors,retriever.embedder)
+    searches=[]
+    for mode in modes:
+        for rerank in reranks:
+            searches.append((mode,retriever if rerank else plain))
+    length=sum(len(chunk.text) for chunk in chunks.values())/len(chunks)
+    about=f"{len(queries)} question{'' if len(queries)==1 else 's'}, {len(chunks)} chunks ({strategy}, {length:.0f} characters on average)"
+    print(f"{args.split}: {about}")
+    if args.split=="test":
+        print("the test questions are for the final numbers: run them once, after the settings are chosen")
+    rows=evaluate(queries,right,searches,strategy,progress=show_eval_progress)
+    print(file=sys.stderr)
+    chunks_path,_=find_paths(config,parser)
+    notes=[f"alfa eval, {datetime.now():%Y-%m-%d %H:%M}",f"split {args.split}, {about}",
+        f"sha256 of the questions {file_sha256(queries_path)}",f"sha256 of the chunks {file_sha256(chunks_path)}"]
+    path=save_run(rows,config,config.eval.results,name,notes)
+    print_summary(rows,retriever.config.pool_size)
+    print()
+    print(f"saved in {path}")
+
+def show_eval_progress(done:int,total:int)->None:
+    print(f"\r\033[Ksearched {done}/{total} questions",end="",file=sys.stderr,flush=True)
 
 def answer_question(retriever,mode:str,question:str,chunks:dict[str,Chunk],files:dict[Path,str],modified:dict[Path,float],config:Config,parser:argparse.ArgumentParser,memory)->None:
     from rag_fs.generate.citations import check_citations

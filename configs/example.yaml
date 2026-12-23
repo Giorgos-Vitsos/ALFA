@@ -133,6 +133,7 @@
 
 # eval:
 #   queries: data/queries.jsonl            # the questions you write with: alfa label
+#   results: results                       # where alfa eval writes its numbers
 
 ## -- Random (for experiments) --
 

@@ -1,0 +1,169 @@
+"""The parts of alfa eval that need no yaml: the right chunks, the searches, the averages, the saved files."""
+import csv
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from rag_fs.config import Config, CorpusConfig, LLMConfig, RetrievalConfig, load_config
+from rag_fs.eval.run import evaluate, right_chunks, save_run, summary
+from rag_fs.models import Chunk, Document, GoldSpan, Hit, Query, RetrievalResult
+
+TEXT = "The rent is 450 euro. The lease ends in June. The cat is called Moka."
+
+
+def chunk(id, start, end, path="home.txt", text=None):
+    text = TEXT[start:end] if text is None else text
+    return Chunk(id, Path(path), start, end, text, text, "prose", "naive")
+
+
+def doc(path="home.txt", text=TEXT):
+    return Document(Path(path), "root_0", ".txt", text, 0.0, "prose", "ok", "sha")
+
+
+def query(qid, answer, path="home.txt", kind="prose"):
+    start = TEXT.index(answer)
+    return Query(qid, "t" + qid, kind, "dev", f"question {qid}", [GoldSpan(Path(path), start, start + len(answer), answer, "sha")], "me")
+
+
+CHUNKS = [chunk("rent", 0, 21), chunk("lease", 22, 45), chunk("cat", 46, 69), chunk("copy", 0, 21, "other.txt")]
+DOCS = [doc(), doc("other.txt")]
+
+
+# ---------- right_chunks ----------
+
+def test_right_chunks_of_every_question():
+    found = right_chunks([query("q1", "450 euro"), query("q2", "June")], CHUNKS, DOCS)
+    assert found == {"q1": {"rent"}, "q2": {"lease"}}
+
+
+def test_every_question_without_a_right_chunk_is_named():
+    with pytest.raises(ValueError, match="q2.*q3") as e:
+        right_chunks([query("q1", "450 euro"), query("q2", "June"), query("q3", "Moka")], CHUNKS[:1], DOCS)
+    assert "q1" not in str(e.value)
+
+
+# the places would point to other words
+def test_chunks_of_an_older_text():
+    old = [chunk("rent", 0, 21, text="The rent is 400 euro."), *CHUNKS[1:]]
+    with pytest.raises(ValueError, match="home.txt.*run chunk"):
+        right_chunks([query("q1", "450 euro")], old, DOCS)
+
+
+# only the files of the answers matter here, the rest of the corpus is not read again
+def test_other_files_are_not_checked():
+    chunks = [*CHUNKS, chunk("x", 0, 5, "gone.txt", "hello")]
+    assert right_chunks([query("q1", "450 euro")], chunks, DOCS) == {"q1": {"rent"}}
+
+
+# ---------- evaluate ----------
+
+class FakeRetriever:
+    def __init__(self, order, calls, name):
+        self.order, self.calls, self.name = order, calls, name
+
+    def search(self, question, mode):
+        self.calls.append((self.name, question, mode))
+        hits = [Hit(id, Path("home.txt"), 1.0) for id in self.order]
+        timings = {"bm25": 1.0, "total": 100.0 if len(self.calls) == 1 else 1.0}
+        return RetrievalResult(question, mode, hits, hits, timings | ({"rerank": 1.0} if self.name else {}))
+
+
+def run_two(progress=None):
+    calls = []
+    searches = [("bm25", FakeRetriever(["rent", "cat"], calls, "")), ("hybrid", FakeRetriever(["cat", "rent"], calls, "rerank"))]
+    queries = [query("q1", "450 euro"), query("q2", "Moka", kind="lexical")]
+    return evaluate(queries, {"q1": {"rent"}, "q2": {"cat"}}, searches, "naive", progress), calls
+
+
+def test_one_row_for_every_question_and_way():
+    rows, _ = run_two()
+    assert [(r["qid"], r["mode"], r["rerank"], r["rr"]) for r in rows] == [
+        ("q1", "bm25", 0, 1), ("q1", "hybrid", 1, 0.5), ("q2", "bm25", 0, 0.5), ("q2", "hybrid", 1, 1)]
+    assert {r["chunk_strategy"] for r in rows} == {"naive"}
+
+
+# the first search loads word lists and warms the models: its time must not be in the results
+def test_the_first_search_of_every_way_is_not_counted():
+    rows, calls = run_two()
+    assert len(calls) == 6 and [(name, mode) for name, _, mode in calls[:2]] == [("", "bm25"), ("rerank", "hybrid")]
+    assert [r["ms_total"] for r in rows] == [1.0] * 4
+
+
+def test_progress():
+    seen = []
+    run_two(lambda done, total: seen.append((done, total)))
+    assert seen == [(1, 2), (2, 2)]
+
+
+# ---------- summary ----------
+
+def row(mode="bm25", rerank=0, recall=1, hit_1=0, hit_5=1, rr=0.5, ndcg=0.5, ms=10.0):
+    return {"mode": mode, "rerank": rerank, "recall": recall, "hit_1": hit_1, "hit_5": hit_5, "rr": rr, "ndcg": ndcg, "ms_total": ms}
+
+
+def test_averages_by_hand():
+    rows = [row(hit_1=1, rr=1, ndcg=1, ms=10.0), row(rr=0.5, ndcg=0.6, ms=20.0),
+            row(hit_5=0, rr=0, ndcg=0, ms=30.0), row(recall=0, hit_5=0, rr=0, ndcg=0, ms=1000.0)]
+    (line,) = summary(rows)
+    assert (line["mode"], line["rerank"], line["questions"]) == ("bm25", 0, 4)
+    assert (line["recall"], line["hit_1"], line["hit_5"]) == (0.75, 0.25, 0.5)
+    assert line["mrr"] == pytest.approx(1.5 / 4) and line["ndcg"] == pytest.approx(0.4)
+    assert line["mrr_found"] == pytest.approx(1.5 / 3)     # only the 3 that reached the pool
+    assert line["ms"] == 25.0                              # the middle, one slow question does not move it
+
+
+def test_nothing_reached_the_pool():
+    (line,) = summary([row(recall=0, hit_5=0, rr=0, ndcg=0)])
+    assert line["mrr_found"] is None and line["mrr"] == 0
+
+
+def test_every_way_has_its_own_line_in_the_order_it_ran():
+    rows = [row("hybrid"), row("hybrid", 1, rr=1), row("bm25"), row("hybrid"), row("hybrid", 1, rr=0), row("bm25")]
+    lines = summary(rows)
+    assert [(line["mode"], line["rerank"], line["questions"], line["mrr"]) for line in lines] == [
+        ("hybrid", 0, 2, 0.5), ("hybrid", 1, 2, 0.5), ("bm25", 0, 2, 0.5)]
+
+
+# ---------- save_run ----------
+
+CONFIG = Config(seed=3, corpus=CorpusConfig(roots=[Path("/home/me/Έγγραφα")], ignore_dirs=["mine"]),
+                retrieval=RetrievalConfig(pool_size=50, rerank=False),
+                llm=LLMConfig(provider="server", base_url="http://localhost:1", model="m", api_key_env="KEY_NAME"))
+
+
+def test_the_saved_yaml_gives_the_same_settings(tmp_path):
+    save_run([row()], CONFIG, tmp_path / "new" / "results", "try", ["split dev", "two\nlines"])
+    saved = tmp_path / "new" / "results" / "try.yaml"
+    assert load_config(saved) == CONFIG
+    text = saved.read_text(encoding="utf-8")
+    assert text.startswith("# split dev\n# two lines\n") and "Έγγραφα" in text
+
+
+def test_the_saved_yaml_of_the_defaults(tmp_path):
+    save_run([row()], Config(), tmp_path, "try", [])
+    assert load_config(tmp_path / "try.yaml") == Config()
+
+
+# a key in the environment never reaches the file, only the name of the variable
+def test_no_key_in_the_saved_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEY_NAME", "very-secret")
+    save_run([row()], CONFIG, tmp_path, "try", [])
+    assert "very-secret" not in (tmp_path / "try.yaml").read_text(encoding="utf-8")
+
+
+def test_the_csv(tmp_path):
+    path = save_run([row(), row("dense", ms=None)], CONFIG, tmp_path, "try", [])
+    assert path == tmp_path / "try.csv"
+    with open(path, encoding="utf-8", newline="") as f:
+        lines = list(csv.DictReader(f))
+    assert list(lines[0]) == list(row()) and [line["ms_total"] for line in lines] == ["10.0", ""]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["try.csv", "try.yaml"]
+
+
+def test_a_run_is_never_written_over(tmp_path):
+    save_run([row()], CONFIG, tmp_path, "try", [])
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(FileExistsError):
+        save_run([row("dense")], replace(CONFIG, seed=9), tmp_path, "try", [])
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
