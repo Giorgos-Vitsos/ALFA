@@ -299,6 +299,7 @@ Every command is `alfa COMMAND CONFIG`, and `--help` shows its options.
 | `show FILE` | prints the text of a file, as it was read |
 | `label` | asks you for questions and their answers, to measure the search with |
 | `eval` | searches those questions in every way, and shows how often the right text was found |
+| `tune` | tries other settings on part of those questions, for example `--pool-size 20 50`, to choose the best |
 | `compare RESULTS` | reads the csv of `eval` and shows which way of searching is better |
 | `freeze`, `verify` | save the list of files, and check later that none changed |
 

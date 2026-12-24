@@ -67,6 +67,15 @@ def main(argv:list[str]|None=None):
     eval_cmd.add_argument("--mode",choices=["bm25","dense","hybrid"],default=None,help="without it, all three")
     eval_cmd.add_argument("--rerank",action=argparse.BooleanOptionalAction,default=None,help="without it, both with and without the reranker")
     eval_cmd.add_argument("--name",default=None,help="name of the files with the results, without it the split and the time")
+    tune_cmd=commands.add_parser("tune",help="try other settings on the dev questions, one change at a time, to choose the best")
+    tune_cmd.add_argument("config",type=Path)
+    tune_cmd.add_argument("--pool-size",type=int,nargs="+",metavar="N",help="values to try, for example 20 50")
+    tune_cmd.add_argument("--rrf-k",type=int,nargs="+",metavar="N")
+    tune_cmd.add_argument("--narrative-words",type=int,nargs="+",metavar="N",help="needs new chunks and new vectors, so it is slow")
+    tune_cmd.add_argument("--overlap",type=float,nargs="+",metavar="X",help="also slow")
+    tune_cmd.add_argument("--tabular-rows",type=int,nargs="+",metavar="N",help="also slow")
+    tune_cmd.add_argument("--mode",choices=["bm25","dense","hybrid"],default=None,help="without it, all three")
+    tune_cmd.add_argument("--rerank",action=argparse.BooleanOptionalAction,default=None,help="without it, both with and without the reranker")
     compare_cmd=commands.add_parser("compare",help="read the results of eval and show which way of searching is better")
     compare_cmd.add_argument("results",type=Path,help="the csv that eval saved")
     compare_cmd.add_argument("--metric",choices=["recall","hit@1","hit@5","mrr","mrr-found","ndcg","ms"],default="mrr",help="without it, mrr")
@@ -97,6 +106,8 @@ def main(argv:list[str]|None=None):
         run_label(args,parser)
     elif args.command=="eval":
         run_eval(args,parser)
+    elif args.command=="tune":
+        run_tune(args,parser)
     elif args.command=="compare":
         run_compare(args,parser)
 
@@ -457,10 +468,31 @@ def run_label(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
         return
     label_questions(docs,path,args.author)
 
+def load_questions(config:Config,split:str,parser:argparse.ArgumentParser):
+    from rag_fs.eval.label import check_queries,load_queries
+
+    queries_path=Path(config.eval.queries)
+    queries=load_queries(queries_path)
+    if not queries:
+        parser.error(f"no questions in {queries_path}, write some with label")
+    no_split=[query.qid for query in queries if not query.split]
+    if no_split:
+        parser.error(f"{', '.join(no_split)} not in dev or test yet, run label with --split")
+    documents=Path(config.ingest.documents)
+    if not documents.is_file():
+        parser.error("no parsed text, run ingest first")
+    docs=load_jsonl(Document,documents)
+    problems=check_queries(queries,docs)
+    if problems:
+        parser.error("the questions have problems:\n"+"\n".join(problems))
+    queries=[query for query in queries if query.split==split]
+    if not queries:
+        parser.error(f"no {split} questions in {queries_path}")
+    return queries,docs
+
 def run_eval(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     from dataclasses import replace
     from datetime import datetime
-    from rag_fs.eval.label import check_queries,load_queries
     from rag_fs.eval.rows import K
     from rag_fs.eval.run import evaluate,print_summary,right_chunks,run_files,save_run
     from rag_fs.retrieve.retriever import MODES,Retriever
@@ -479,22 +511,7 @@ def run_eval(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
         if path.exists():
             parser.error(f"{path} exists, use another --name")
     queries_path=Path(config.eval.queries)
-    queries=load_queries(queries_path)
-    if not queries:
-        parser.error(f"no questions in {queries_path}, write some with label")
-    no_split=[query.qid for query in queries if not query.split]
-    if no_split:
-        parser.error(f"{', '.join(no_split)} not in dev or test yet, run label with --split")
-    documents=Path(config.ingest.documents)
-    if not documents.is_file():
-        parser.error("no parsed text, run ingest first")
-    docs=load_jsonl(Document,documents)
-    problems=check_queries(queries,docs)
-    if problems:
-        parser.error("the questions have problems:\n"+"\n".join(problems))
-    queries=[query for query in queries if query.split==args.split]
-    if not queries:
-        parser.error(f"no {args.split} questions in {queries_path}")
+    queries,docs=load_questions(config,args.split,parser)
     modes=[args.mode] if args.mode else MODES
     reranks=[False,True] if args.rerank is None else [args.rerank]
     retriever,_,chunks=load_search(config,parser,top_k,modes[-1],reranks[-1],True)
@@ -521,6 +538,47 @@ def run_eval(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     print_summary(rows,retriever.config.pool_size)
     print()
     print(f"saved in {path}")
+
+def run_tune(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
+    from datetime import datetime
+    from rag_fs.eval.run import save_run
+    from rag_fs.eval.tune import SETTINGS,print_tuning,tune,variants
+    from rag_fs.index.vector_cache import VectorCache
+    from rag_fs.retrieve.retriever import MODES
+
+    config=load_config(args.config)
+    try:
+        found=variants(config,{name:getattr(args,name) for name in SETTINGS})
+    except ValueError as e:
+        parser.error(str(e))
+    if len(found)==1:
+        parser.error("nothing to try, give values that are not in the yaml, for example --pool-size 20 50")
+    queries,docs=load_questions(config,"dev",parser)
+    modes=[args.mode] if args.mode else MODES
+    reranks=[False,True] if args.rerank is None else [args.rerank]
+    embedder,reranker,cache=None,None,None
+    if list(modes)!=["bm25"]:
+        embedder=load_embedder(config,parser)
+        cache=VectorCache(Path(config.index.vector_cache))
+    if True in reranks:
+        reranker=load_reranker(config,parser)
+    try:
+        rows=tune(found,queries,docs,modes,reranks,embedder,reranker,cache,show_tune_progress,show_embed_progress)
+    except ValueError as e:
+        parser.error(str(e))
+    finally:
+        if cache is not None:
+            cache.close()
+    print(file=sys.stderr)
+    now=datetime.now()
+    notes=[f"alfa tune, {now:%Y-%m-%d %H:%M}","tried "+", ".join(name for name,_ in found),f"sha256 of the questions {file_sha256(Path(config.eval.queries))}"]
+    path=save_run(rows,config,config.eval.results,f"tune-{now:%Y-%m-%d-%H%M%S}",notes)
+    print_tuning(rows)
+    print()
+    print(f"saved in {path}")
+
+def show_tune_progress(done:int,total:int)->None:
+    print(f"\r\033[Ktried {done}/{total} settings",end="",file=sys.stderr,flush=True)
 
 def run_compare(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     from rag_fs.eval.compare import COLUMNS,METRICS,print_comparison
@@ -606,15 +664,19 @@ def load_reranker(config,parser):
     except ValueError as e:
         parser.error(str(e))
 
-def load_dense(config,parser,vectors_file,source):#loads vectors and models
+def load_embedder(config:Config,parser:argparse.ArgumentParser):
     from rag_fs.index.embedder import Embedder,ModelNotDownloaded
+
+    try:
+        return Embedder(config.models)#loads the dense model
+    except ModelNotDownloaded as e:
+        parser.error(str(e))
+
+def load_dense(config,parser,vectors_file,source):#loads vectors and models
     from rag_fs.index.vector_cache import signature
     from rag_fs.index.vectors import VectorIndex
 
-    try:
-        embedder=Embedder(config.models)#loads the dense model
-    except ModelNotDownloaded as e:
-        parser.error(str(e))
+    embedder=load_embedder(config,parser)
     try:
         vectors=VectorIndex.load(vectors_file,source,signature(embedder.profile))#loads the vectors
     except (FileNotFoundError, ValueError) as e:

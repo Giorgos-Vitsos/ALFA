@@ -36,8 +36,7 @@ dependencies = [
 [project.scripts]
 alfa = "rag_fs.cli:main"   # the command of the terminal
 
-[project.optional-dependencies]     # optional groups: pip install -e ".[research]"
-research = [ "statsmodels==0.15.0","ragas==0.4.3" ]
+[project.optional-dependencies]     # optional groups: pip install -e ".[dev]"
 dev = [ "pytest==9.1.1","pytest-xdist==3.8.0","pyright==1.1.414","pandas==3.0.6" ]
 
 [tool.setuptools.packages.find]
