@@ -67,6 +67,10 @@ def main(argv:list[str]|None=None):
     eval_cmd.add_argument("--mode",choices=["bm25","dense","hybrid"],default=None,help="without it, all three")
     eval_cmd.add_argument("--rerank",action=argparse.BooleanOptionalAction,default=None,help="without it, both with and without the reranker")
     eval_cmd.add_argument("--name",default=None,help="name of the files with the results, without it the split and the time")
+    compare_cmd=commands.add_parser("compare",help="read the results of eval and show which way of searching is better")
+    compare_cmd.add_argument("results",type=Path,help="the csv that eval saved")
+    compare_cmd.add_argument("--metric",choices=["recall","hit@1","hit@5","mrr","mrr-found","ndcg","ms"],default="mrr",help="without it, mrr")
+    compare_cmd.add_argument("--by",choices=["type","language","key-term"],default="type",help="how to group the questions, without it by type")
 
     args=parser.parse_args(argv)
     if args.command=="scan":
@@ -93,6 +97,8 @@ def main(argv:list[str]|None=None):
         run_label(args,parser)
     elif args.command=="eval":
         run_eval(args,parser)
+    elif args.command=="compare":
+        run_compare(args,parser)
 
 def run_show(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     from rag_fs.ingest.quality import quality_reasons
@@ -515,6 +521,24 @@ def run_eval(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
     print_summary(rows,retriever.config.pool_size)
     print()
     print(f"saved in {path}")
+
+def run_compare(args:argparse.Namespace,parser:argparse.ArgumentParser)->None:
+    from rag_fs.eval.compare import COLUMNS,METRICS,print_comparison
+    from rag_fs.eval.stats import load_rows
+
+    if not args.results.is_file():
+        parser.error(f"no file {args.results}")
+    needed={"qid","topic_id","mode","rerank",*COLUMNS.values(),*(column for column,_,_ in METRICS.values())}
+    try:
+        rows=load_rows(args.results)
+    except (ValueError,TypeError):#empty or failed to load
+        rows=[]
+    if not rows or not needed<=set(rows[0]):
+        parser.error(f"{args.results} is not a csv with results of alfa eval")
+    try:
+        print_comparison(rows,args.metric,COLUMNS[args.by])
+    except ValueError as e:
+        parser.error(str(e))
 
 def show_eval_progress(done:int,total:int)->None:
     print(f"\r\033[Ksearched {done}/{total} questions",end="",file=sys.stderr,flush=True)
