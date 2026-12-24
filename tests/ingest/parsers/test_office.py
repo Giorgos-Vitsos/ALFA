@@ -8,24 +8,13 @@ from PIL import Image
 from pptx.util import Inches as PptxInches
 
 from helpers.office import (
-    EXPECTED_DOCX, EXPECTED_PPTX, EXPECTED_RTF, EXPECTED_XLS, LAYOUT_BLANK, RTF_GREEK_CP1253, make_docx, make_pptx,
+    EXPECTED_DOCX, EXPECTED_PPTX, EXPECTED_RTF, EXPECTED_XLS, LAYOUT_BLANK, make_docx, make_pptx, RTF_GREEK_CP1253,
     set_alt_text,
 )
-from helpers.parsing import FIXTURES, built, parse_one
+from helpers.parsing import built, FIXTURES, parse_one
 from rag_fs.ingest.parsers import PARSERS
-from rag_fs.ingest.parsers.office import (
-    format_shape, heading_level, read_docx, read_pptx, read_slide_variants, read_word_variants,
-)
+from rag_fs.ingest.parsers.office import format_shape, read_docx, read_pptx, read_slide_variants, read_word_variants
 from rag_fs.ingest.parsers.rtf import read_rtf
-
-
-# word style name to heading level (0 means not a heading)
-@pytest.mark.parametrize("style, level", [
-    ("Title", 1), ("Heading 1", 1), ("Heading 2", 2), ("Heading 4", 4), ("Heading 9", 9),
-    ("Normal", 0), ("Caption", 0), ("Heading", 0), ("Heading Char", 0),
-])
-def test_heading_level(style, level):
-    assert heading_level(style) == level
 
 
 # not imported from office.py, so a typo there is caught

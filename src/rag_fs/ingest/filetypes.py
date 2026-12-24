@@ -13,5 +13,13 @@ BINARY_EXT={".exe", ".dll", ".so", ".bin", ".iso", ".mp3", ".wav", ".flac", ".mp
             ".avi", ".mov", ".ttf",".woff", ".pyc", ".class", ".o", ".db", ".sqlite",
             ".obj", ".mtl", ".fbx", ".dae", ".stl", ".blend", ".usd", ".xpm", ".xbm"}|ARCHIVE_EXT
 
+def content_type_of(ext:str)->str:
+    if ext in CODE_EXT:
+        return "code"
+    elif ext in TABULAR_EXT:
+        return "tabular"
+    else:
+        return "prose"
+
 def is_archive(path:Path)->bool:
     return path.suffix.lower() in ARCHIVE_EXT

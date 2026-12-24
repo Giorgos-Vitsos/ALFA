@@ -1,17 +1,15 @@
 # alfa ask (D121, D163): the answer of the LLM from the best parts of the files, and under it the sources
 import io
-import json
 import socket
 from dataclasses import replace
 from datetime import datetime
 
-import pytest
-
 from helpers.chunks import document
-from helpers.cli import WORDS, bm25_setup, cli, fails, run
+from helpers.cli import bm25_setup, cli, fails, run, WORDS
 from helpers.llm_server import answer_lines
 from rag_fs.generate.prompt import RULES
 from rag_fs.models import save_jsonl
+
 
 THESIS, CODE, NOTES, MONEY = WORDS
 DOCUMENTS = [document(c.text, c.file_path.as_posix()) for c in WORDS]  # each file has the text of its chunk
@@ -191,8 +189,7 @@ def test_empty_question(here, capsys, llm_server):
 def test_wrong_llm_setting(here, capsys, llm_server):
     yaml_file = llm_setup(here, llm_server)
     yaml_file.write_text(yaml_file.read_text(encoding="utf-8").replace("model: small-model", "model: \"\""), encoding="utf-8")
-    with pytest.raises(ValueError, match="model"):
-        cli("ask", yaml_file, "retriever")
+    assert "model" in fails(capsys, "ask", yaml_file, "retriever")
 
 
 # ---------- search did not change ----------

@@ -3,7 +3,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
 from .tables import format_rows
-from .text import clean_lines, read_text, unify_newlines, with_address
+from .text import clean_lines,heading,image_note,read_text,unify_newlines,with_address
 
 MARKDOWN=MarkdownIt("commonmark").enable("table").enable("strikethrough")#markdown reader 
 HEADING_ANCHOR=re.compile(r"\s*\{#[^}]*\}\s*$")#google writes id after every heading this will be used to remove them
@@ -38,8 +38,7 @@ def md_blocks(tokens)->list[str]:
             text=HEADING_ANCHOR.sub("",text)#we clean the id if it exists
             blocks.extend(images)
             if text:
-                heading="#"*int(current_token.tag[1])+" "+text
-                blocks.append(heading)
+                blocks.append(heading(int(current_token.tag[1]),text))
             index+=3 # open->line->close
             continue
         if current_token.type=="table_open":
@@ -92,7 +91,7 @@ def md_inline(token,images:list)->str:
         elif kind=="image":
             alt=(child.content or str(child.attrs.get("title") or "")).strip()
             if alt:
-                images.append(f"[Image: {alt}]")
+                images.append(image_note(alt))
         elif kind=="link_open":
             links.append((str(child.attrs.get("href") or ""),len(parts)))
         elif kind=="link_close" and links:

@@ -4,6 +4,7 @@ import hashlib
 import os
 from rag_fs.config import CorpusConfig
 from rag_fs.ingest.filetypes import MB,is_archive
+from rag_fs.models import Document
 import fnmatch
 
 @dataclass(frozen=True)
@@ -15,11 +16,17 @@ class ScannedFile:
     mtime: float
     sha256: str
 
+    @property
+    def ext(self)->str:
+        return self.rel_path.suffix.lower()
+
 @dataclass
 class ScannerResult:
     files: list[ScannedFile]=field(default_factory=list)
     ignored: list[tuple[Path,str]]=field(default_factory=list)
 
+def make_doc(scanned:ScannedFile,text:str,content_type:str,status:str)->Document:
+    return Document(file_path=scanned.rel_path,root_id=scanned.root_id,ext=scanned.ext,raw_text=text,last_modified=scanned.mtime,content_type=content_type,parse_status=status,sha256=scanned.sha256)
 
 def scan(corpus: CorpusConfig,known:dict[Path,tuple[int,float,str]]|None=None)->ScannerResult:
     result=ScannerResult()

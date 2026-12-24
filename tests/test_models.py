@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from rag_fs.models import Chunk, Document, GoldSpan, Query, load_jsonl, save_jsonl
+from rag_fs.models import Chunk, Document, GoldSpan, load_jsonl, Query, safe_path, save_jsonl
 
 
 # a query with two gold spans is saved to jsonl and loaded back exactly the same
@@ -91,3 +91,32 @@ def test_query_without_the_new_fields_loads(tmp_path):
     (tmp_path / "q.jsonl").write_text(json.dumps(old) + "\n", encoding="utf-8")
     q = load_jsonl(Query, tmp_path / "q.jsonl")[0]
     assert (q.language, q.created, q.gold[0].text, q.gold[0].sha256) == ("", "", "", "")
+
+
+# --- safe_path: a stop in the middle never breaks the file that was there ---
+
+def test_safe_path_replaces_the_file_at_the_end(tmp_path):
+    path = tmp_path / "new" / "data.txt"
+    for text in ("first", "second"):
+        with safe_path(path) as temp:
+            temp.write_text(text)
+            assert not path.exists() or path.read_text() == "first"
+        assert path.read_text() == text and [p.name for p in path.parent.iterdir()] == ["data.txt"]
+
+
+@pytest.mark.parametrize("stop", [ValueError, KeyboardInterrupt])
+def test_safe_path_keeps_the_old_file(tmp_path, stop):
+    path = tmp_path / "data.txt"
+    path.write_text("old")
+    with pytest.raises(stop), safe_path(path) as temp:
+        temp.write_text("half")
+        raise stop
+    assert path.read_text() == "old"
+
+
+def test_save_jsonl_that_stops_keeps_the_old_file(tmp_path):
+    span = GoldSpan(Path("a.txt"), 0, 4)
+    save_jsonl([span], tmp_path / "a.jsonl")
+    with pytest.raises(TypeError):
+        save_jsonl([span, "not an object"], tmp_path / "a.jsonl")
+    assert load_jsonl(GoldSpan, tmp_path / "a.jsonl") == [span]

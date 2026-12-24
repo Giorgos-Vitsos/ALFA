@@ -4,11 +4,10 @@ import re
 from collections.abc import Iterable
 from rag_fs.index.tokenizer import normalize
 from dataclasses import dataclass
-from rag_fs.models import Document,GoldSpan,Query,load_jsonl,save_jsonl
-from rag_fs.generate.context import widen_start,widen_end
+from rag_fs.models import TYPES,Document,GoldSpan,Query,load_jsonl
+from rag_fs.utils import widen_end,widen_start
 from pathlib import Path
 
-TYPES=("prose","lexical","structured","standalone")
 EMPTY_FILE=hashlib.sha256(b"").hexdigest()#sha256 of 0 bytes
 
 @dataclass
@@ -105,13 +104,6 @@ def load_queries(path)->list[Query]:
     if not Path(path).exists():
         return []
     return load_jsonl(Query,Path(path))
-
-def save_queries(queries:list[Query],path):
-    path=Path(path)#make sure its the correct type
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp=path.with_name(path.name+".temp")
-    save_jsonl(queries,temp)
-    temp.replace(path)
 
 def key_term_place(key_term:str,gold:list[GoldSpan])->str|None:#where gold is located
     in_text=any(find_text(fold(span.text),key_term) for span in gold)

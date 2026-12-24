@@ -1,7 +1,7 @@
 # fixtures that tests of more than one folder use; the functions they share are in helpers/
 import pytest
 
-from rag_fs.ingest import pipeline
+from rag_fs import utils
 from rag_fs.ingest.parsers import OCR_PARSERS, PARSERS
 
 from helpers.llm_server import running_server
@@ -17,7 +17,7 @@ def here(tmp_path, monkeypatch):
 # the workers start as a copy of this process, so they have what the test changed in it (a clean process would not)
 @pytest.fixture
 def fork(monkeypatch):
-    monkeypatch.setattr(pipeline, "START_METHOD", "fork")
+    monkeypatch.setattr(utils, "START_METHOD", "fork")
 
 
 # the readers of .txt, .md and .pdf write the names of the files they really read in a file,

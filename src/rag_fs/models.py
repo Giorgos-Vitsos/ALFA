@@ -2,6 +2,15 @@ from dataclasses import dataclass
 from pathlib import Path
 import json
 import dataclasses
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+STATUSES=("ok","ocr","empty","failed","unsupported")
+TYPES=("prose","lexical","structured","standalone")
+LANGUAGES=("en","el","greeklish")
+
+class UserError(ValueError):
+    pass
 
 @dataclass
 class Document:
@@ -73,9 +82,17 @@ class RetrievalResult:
     final:list[Hit]
     timings:dict[str,float]
 
+@contextmanager
+def safe_path(path:str|Path)->Iterator[Path]:
+    path=Path(path)#make sure its the correct type
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_name(path.name+".temp")
+    yield temp
+    temp.replace(path)
+
 #we save our objects as json so the rag dont have to read the corpus everytime
 def save_jsonl(items,path):
-    with open(path, "w",encoding="utf-8") as f:
+    with safe_path(path) as temp,open(temp,"w",encoding="utf-8") as f:
         for item in items:
             d=dataclasses.asdict(item)#we save as dictionary
             path_to_string(d)

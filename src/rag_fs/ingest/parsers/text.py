@@ -8,7 +8,6 @@ FALLBACK_ENCODINGS=["cp1253", "iso8859_7", "cp1252", "latin_1", "utf_16"]
 VALID_THRESHOLD=10
 GREEK="\u0370-\u03ff\u1f00-\u1fff"#greek letters with the polytonic ones
 WORD=re.compile(r"\w+")
-LETTERS=re.compile(r"[^\W\d_]+")#words without digits
 POLYTONIC_DROP={chr(0x313),chr(0x314),chr(0x345),chr(0x304),chr(0x306)}#we drop those ancinet greek symbols
 POLYTONIC_TONOS={chr(0x300),chr(0x342)}
 GREEK_AFTER_PILCROW=re.compile(f"\u00b6[{GREEK}]")
@@ -17,6 +16,10 @@ CP1252_SIGNS="".join(bytes([b]).decode("cp1252") for b in range(0x80,0xa0) if b 
 ZERO_WIDTH=re.compile("[\u200b\u2060\ufeff\u00ad]")
 WORDLIKE=re.compile(r"^[(\"«“'\[]*[^\W\d_]{2,}[)\"»”'\].,;:!?]*$")#a wordlike token
 MOJIBAKE=re.compile("[\u0080-\u00ff"+re.escape(CP1252_SIGNS)+"]+")#possible broken characters
+FIELD_LINK=re.compile(r"\s*hyperlink\b(.*)",re.I|re.S)#the word HYPERLINK and what follows it
+FIELD_SWITCH=re.compile(r'\\[lot]\s+(?:"[^"]*"|\S+)|\\[mn]\b',re.I)#more arguments of a link field
+FIELD_ADDRESS=re.compile(r'\s*(?:"([^"]*)"|(\S+))')
+MAX_HEADING=6#6 is the max depth
 
 def read_text(path: Path)->str:
     data=path.read_bytes()
@@ -162,3 +165,33 @@ def with_address(text:str,address:str)->str:
         return text
     core=text.rstrip()#we remove the end spaces so we can add the link
     return f"{core} ({address})"+text[len(core):]#we re-introduce the spaces
+
+def heading(level:int,text:str)->str:
+    return "#"*min(level,MAX_HEADING)+" "+text
+
+def slide_heading(number:int,title:str="")->str:
+    return heading(1,f"Slide {number}")+(f": {title}" if title else "")
+
+def image_note(alt:str)->str:
+    return f"[Image: {alt}]"
+
+def heading_level(style_name:str)->int:
+    if style_name=="Title":
+        return 1
+    elif style_name.startswith("Heading"):
+        try:
+            return int(style_name.split()[-1])
+        except ValueError:
+            return 0
+    else:
+        return 0
+
+def field_address(code:str)->str:
+    link=FIELD_LINK.match(code)
+    if link is None:
+        return ""
+    rest=FIELD_SWITCH.sub(" ",link.group(1))
+    address=FIELD_ADDRESS.match(rest)
+    if address is None:#no address found
+        return ""
+    return address.group(1) or address.group(2) or ""

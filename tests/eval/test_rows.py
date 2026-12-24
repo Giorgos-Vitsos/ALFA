@@ -15,9 +15,14 @@ from pathlib import Path
 import pytest
 
 from helpers.cases import cases
-from rag_fs.eval.rows import result_row
+from rag_fs.config import Config
+from rag_fs.eval.compare import TESTS
+from rag_fs.eval.rows import GROUPS, K, load_rows, METRICS, QUERY_COLUMNS, result_row, TEXT_COLUMNS
+from rag_fs.eval.run import save_run
+from rag_fs.eval.stats import mcnemar, wilcoxon_test
 from rag_fs.models import GoldSpan, Hit, Query, RetrievalResult
 from rag_fs.retrieve import retriever
+
 
 COLUMNS = ["qid", "topic_id", "split", "evidence_type", "language", "key_term_loc", "chunk_strategy", "mode", "rerank",
            "recall", "hit_1", "hit_5", "rr", "ndcg", "pool_rank", "final_rank",
@@ -52,6 +57,12 @@ def test_columns_and_their_order():
 def test_the_question_is_copied():
     line = row("abcde", "a", mode="hybrid")
     assert [line[name] for name in COLUMNS[:8]] == ["q001", "t01", "dev", "lexical", "en", "content", "content_aware", "hybrid"]
+
+
+# load_rows keeps as text exactly the columns that are text, every other one is a number
+def test_the_text_columns():
+    line = row("abcde", "a", timings={name: 1.0 for name in ("bm25", "total")})
+    assert set(TEXT_COLUMNS) == {name for name, value in line.items() if isinstance(value, str)} and set(QUERY_COLUMNS) < set(TEXT_COLUMNS)
 
 
 def test_no_key_term():
@@ -160,3 +171,45 @@ def test_lines_of_all_modes_fit_in_one_csv():
 def test_every_timing_of_the_retriever_has_a_column():
     written = set(re.findall(r'timings\["(\w+)"\]', inspect.getsource(retriever)))
     assert written == {name.removeprefix("ms_") for name in COLUMNS if name.startswith("ms_")}
+
+
+# ---------- the metrics and the groups of alfa compare ----------
+
+def test_the_metrics_look_at_columns_of_the_csv():
+    assert {column for column, _, _ in METRICS.values()} <= set(COLUMNS) and set(GROUPS.values()) <= set(COLUMNS)
+    assert f"hit@{K}" in METRICS
+
+
+# yes/no metrics with mcnemar, decimals with wilcoxon, no test for the time (plan, step 13)
+def test_every_metric_has_the_right_test():
+    tests = {name: test and TESTS[test] for name, (_, test, _) in METRICS.items()}
+    assert tests == {"recall": mcnemar, "hit@1": mcnemar, "hit@5": mcnemar, "mrr": wilcoxon_test,
+                     "mrr-found": wilcoxon_test, "ndcg": wilcoxon_test, "ms": None}
+
+
+# ---------- load_rows ----------
+
+@pytest.fixture
+def saved(tmp_path):
+    def one(ids, timings):
+        hits = [Hit(id, Path("a"), 1.0) for id in ids]
+        return result_row(query(key_term_loc=None), {"b"}, RetrievalResult("?", "bm25", hits, hits, timings), "naive")
+    rows = [one("ab", {"bm25": 1.5, "total": 2.0}), one("xy", {"bm25": 1.0, "rerank": 3.0, "total": 4.0})]
+    return rows, save_run(rows, Config(), tmp_path, "try", [])
+
+
+def test_the_rows_come_back_as_they_were(saved):
+    rows, path = saved
+    loaded = load_rows(path)
+    for before, after in zip(rows, loaded, strict=True):
+        assert list(after) == list(before)
+        # no key term: the csv cannot say if a text was None or empty
+        assert {k: v for k, v in after.items() if k != "key_term_loc"} == {k: v for k, v in before.items() if k != "key_term_loc"}
+        assert not after["key_term_loc"]
+
+
+def test_numbers_are_numbers_and_text_is_text(saved):
+    first, second = load_rows(saved[1])
+    assert first["rr"] + 1 == 1.5 and first["ms_total"] == 2.0
+    assert first["ms_rerank"] is None and second["final_rank"] is None
+    assert (first["mode"], first["rerank"]) == ("bm25", 0) and first["qid"] == "q001"

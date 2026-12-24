@@ -1,17 +1,17 @@
 """alfa tune without the yaml: which settings are tried, what is built again, and the numbers of the table."""
-import re
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from rag_fs.config import ChunkingConfig, Config, RetrievalConfig
-from rag_fs.eval import tune as module
-from rag_fs.eval.compare import MIN_TOPICS, SEED
+from rag_fs.eval import run as run_module, tune as module
+from rag_fs.eval.compare import change, MIN_TOPICS, SEED
 from rag_fs.eval.rows import K
 from rag_fs.eval.stats import bootstrap
-from rag_fs.eval.tune import SETTINGS, change, print_tuning, tune, variants
+from rag_fs.eval.tune import SETTINGS, tune, variants
 from rag_fs.models import Document, GoldSpan, Query
+
 
 BASE = Config(retrieval=RetrievalConfig(pool_size=30, rrf_k=60), chunking=ChunkingConfig(narrative_words=400, overlap=0.2, tabular_rows=20))
 
@@ -148,12 +148,12 @@ class Recorder:
         return self.real.search(*args)
 
 
-module_retriever = module.Retriever
+module_retriever = run_module.Retriever
 
 
 def test_the_retriever_gets_the_setting(monkeypatch):
     Recorder.seen = []
-    monkeypatch.setattr(module, "Retriever", Recorder)
+    monkeypatch.setattr(run_module, "Retriever", Recorder)
     run(small(pool_size=[20], rrf_k=[10]))
     assert [(c.pool_size, c.rrf_k, c.rerank) for c in Recorder.seen] == [(30, 60, False), (20, 60, False), (30, 10, False)]
 
@@ -161,7 +161,7 @@ def test_the_retriever_gets_the_setting(monkeypatch):
 # the metrics look at the first K, whatever the yaml shows to the user
 def test_the_top_k_of_the_yaml_does_not_matter(monkeypatch):
     Recorder.seen = []
-    monkeypatch.setattr(module, "Retriever", Recorder)
+    monkeypatch.setattr(run_module, "Retriever", Recorder)
     config = replace(BASE, retrieval=RetrievalConfig(top_k=1, pool_size=2))
     run([("yaml", config)])
     assert (Recorder.seen[0].top_k, Recorder.seen[0].pool_size) == (K, K)
@@ -206,22 +206,3 @@ def test_few_topics_have_no_range():
     assert change(few, few) is None
     enough = [*few, row("q9", "t9", 1.0)]
     assert change(enough, enough) is not None
-
-
-# ---------- print_tuning ----------
-
-def test_the_table(capsys):
-    rows = [row(f"q{i}", f"t{i}", 0.5, mode=mode, rerank=r) for i in range(6) for mode, r in (("bm25", 0), ("dense", 1))]
-    rows += [row(f"q{i}", f"t{i}", 0.75 if r else 0.5, "rrf_k=10", mode, r, 88) for i in range(6) for mode, r in (("bm25", 0), ("dense", 1))]
-    print_tuning(rows)
-    lines = capsys.readouterr().out.splitlines()
-    assert "dev, 6 questions" in lines[0]
-    assert re.split(r"\s{2,}", lines[1].strip()) == ["setting", "chars", "bm25", "dense+rerank", "average", "minus the yaml"]
-    assert lines[2].split() == ["yaml", "100", "0.500", "0.500", "0.500", "-"]
-    assert lines[3].split() == ["rrf_k=10", "88", "0.500", "0.750", "0.625", "+0.125", "(+0.125", "to", "+0.125)"]
-
-
-# with few topics the averages are there, only the range is missing
-def test_the_table_with_few_topics(capsys):
-    print_tuning([row("q1", "t1", 1.0), row("q1", "t1", 0.5, "rrf_k=10")])
-    assert capsys.readouterr().out.splitlines()[3].split() == ["rrf_k=10", "100", "0.500", "0.500", "-"]

@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from helpers.cli import cli, fails, run
-from rag_fs.eval.label import EMPTY_FILE, load_queries, save_queries
+from rag_fs.eval.label import EMPTY_FILE, load_queries
+from rag_fs.models import save_jsonl, Document, GoldSpan, Query
 from rag_fs.ingest.file_scanner import file_sha256
-from rag_fs.models import Document, GoldSpan, Query, save_jsonl
 
 NOTICE = "Κρύο. Η θέρμανση ανάβει στις 17:00. Τέλος."
 NOTES = "notes\nthe Θέρμανση broke at 18:30 again\ndef heat_up(x):\n    return x"
@@ -253,7 +253,7 @@ def query(qid, topic="t01", kind="prose", language="en", path="home/notice.pdf",
 
 
 def written(here, *queries):
-    save_queries(list(queries), here / "out" / "questions.jsonl")
+    save_jsonl(list(queries), here / "out" / "questions.jsonl")
     return file_sha256(here / "out" / "questions.jsonl")
 
 

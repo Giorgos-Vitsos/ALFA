@@ -336,7 +336,8 @@ flowchart LR
 | `src/rag_fs/ingest` | finding and reading files, OCR, archives, chunking |
 | `src/rag_fs/index` | tokenizer, greeklish, typos, BM25, embeddings |
 | `src/rag_fs/retrieve` | hybrid search, reranker, retriever |
-| `src/rag_fs/generate` | the sources for the LLM, the prompt, the LLM client, citations, memory |
+| `src/rag_fs/generate` | the sources for the LLM, the prompt, the LLM client, citations, memory, the answer |
+| `src/rag_fs/eval` | the questions, the metrics, comparing the ways to search, trying settings |
 | `tests` | the tests, in the same folders as `src/rag_fs` |
 
 ## Tests
@@ -346,7 +347,7 @@ pip install -e ".[dev]"
 python -m pytest -n 8
 ```
 
-More than 3,000 tests. They use small generated files and fake models, so they need no graphics card and no model.
+More than 4,000 tests. They use small generated files and fake models, so they need no graphics card and no model.
 
 ## Licence
 

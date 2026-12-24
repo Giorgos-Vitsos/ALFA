@@ -1,12 +1,10 @@
 import time
 from pathlib import Path
-from rag_fs.config import RetrievalConfig
+from rag_fs.config import MODES,RetrievalConfig
 from rag_fs.index.store import SearchIndex
 from rag_fs.index.greeklish import general_words,greek_question
 from rag_fs.models import Hit,RetrievalResult
 from rag_fs.retrieve.fusion import rrf
-
-MODES=("bm25","dense","hybrid")
 
 def ms_since(start:float)->float:
     return (time.perf_counter()-start)*1000
@@ -40,6 +38,7 @@ class Retriever:
         total_time=time.perf_counter()
         bm25:list[tuple[str,float]]=[]
         dense:list[tuple[str,float]]=[]
+        greek:str|None=None
         if mode in ("bm25","hybrid"):
             start=time.perf_counter()
             bm25=self.index.search(question,n)#we search for tokens that match
@@ -47,7 +46,8 @@ class Retriever:
         if mode in ("dense","hybrid"):
             assert self.vectors is not None and self.embedder is not None#needed for pyright
             start=time.perf_counter()
-            vector=self.embedder.embed_query(greek_question(question,self.index.lookup,general_words()))#we get the vectors 
+            greek=greek_question(question,self.index.lookup,general_words())
+            vector=self.embedder.embed_query(greek)#we get the vectors
             timings["embed_query"]=ms_since(start)
             start=time.perf_counter()
             dense=self.vectors.search(vector,n)#we search for vectors that match
@@ -70,12 +70,9 @@ class Retriever:
         if self.config.rerank and self.reranker is not None:
             assert self.texts is not None#for pyright warning
             start=time.perf_counter()
-            texts=[]
-            for hit in pool:
-                chunk_id=hit.chunk_id
-                text=self.texts[chunk_id]
-                texts.append(text)
-            scores=self.reranker.score(greek_question(question,self.index.lookup,general_words()),texts)#one score per text
+            if greek is None:
+                greek=greek_question(question,self.index.lookup,general_words())
+            scores=self.reranker.score(greek,[self.texts[hit.chunk_id] for hit in pool])#one score per text
             for hit,score in zip(pool,scores):
                 hit.rerank_score=score
             ranked=sorted(zip(scores,pool),key=lambda pair:(-pair[0],pair[1].chunk_id))#best score first, chunk_id for tie breaking

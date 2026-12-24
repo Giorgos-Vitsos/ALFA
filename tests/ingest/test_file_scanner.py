@@ -426,3 +426,14 @@ def test_ide_project_files_are_ignored(tmp_path, name):
     result = scan(CorpusConfig(roots=[root]))
     assert (root / "ide" / name, "ignored_file") in result.ignored
     assert [f.rel_path.name for f in result.files] == ["main.cpp"]
+
+
+# the folder that NetBeans makes for every project holds only its settings
+def test_nbproject_is_ignored(tmp_path):
+    root = tmp_path / "corpus"
+    (root / "Lab1" / "nbproject").mkdir(parents=True)
+    (root / "Lab1" / "nbproject" / "project.xml").write_text("<project/>", encoding="utf-8")
+    (root / "Lab1" / "Main.java").write_text("class Main {}", encoding="utf-8")
+    result = scan(CorpusConfig(roots=[root]))
+    assert [f.rel_path.as_posix() for f in result.files] == ["Lab1/Main.java"]
+    assert [(p.name, r) for p, r in result.ignored] == [("nbproject", "ignored_dir")]

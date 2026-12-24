@@ -1,10 +1,9 @@
-import re
 import zlib
 import numpy as np
 from rag_fs.index.tokenizer import STOP_WORDS
+from rag_fs.utils import LETTERS
 
 PREFIX = 7#the number of char we check 
-PLAIN = re.compile(r"[^\W\d_]+")
 
 def max_distance(word)->int:
     if len(word)<3:
@@ -66,7 +65,7 @@ class TypoIndex:
         self.vocabulary=vocabulary
         self.distance=distance
         for word,df in vocabulary.items():
-            if PLAIN.fullmatch(word) and df>=min_df and word not in STOP_WORDS:
+            if LETTERS.fullmatch(word) and df>=min_df and word not in STOP_WORDS:
                 self.words.append(word)
         keys=[]
         owners=[]
@@ -81,7 +80,7 @@ class TypoIndex:
         self.owners=owners[order]
 
     def near(self,word,limit:int|None=3)->list[str]:
-        if word in self.vocabulary or not PLAIN.fullmatch(word) or self.distance(word)==0:#no reason or no way to check
+        if word in self.vocabulary or not LETTERS.fullmatch(word) or self.distance(word)==0:#no reason or no way to check
             return []
         hashes=[]
         for d in deletions(word[:PREFIX],self.distance(word)):
@@ -106,5 +105,3 @@ class TypoIndex:
             return out
         else:
             return out[:limit]
-
-

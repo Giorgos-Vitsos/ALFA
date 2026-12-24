@@ -3,10 +3,11 @@ from pathlib import Path
 import pytesseract
 from PIL import Image, ImageOps
 import numpy
-import unicodedata
 from .pages import drop_repeated_edges,fix_text_block,get_words,join_broken_pages
 from collections import Counter
-from .text import LETTERS,WORD,is_greek
+from collections.abc import Callable
+from .text import WORD,is_greek
+from rag_fs.utils import LETTERS,strip_accents
 import os
 
 os.environ.setdefault("OMP_THREAD_LIMIT","1")
@@ -45,18 +46,22 @@ def frame_candidates(path:Path,img:Image.Image,ocr:OCRConfig)->list[int]:#the fr
     return candidates
 
 def ocr_frames(img:Image.Image,candidates:list[int],ocr:OCRConfig)->dict[int,str]:
-    text_by_page={}
+    def read(index:int)->str|None:
+        img.seek(index)
+        return run_ocr(prepare_frame(img),ocr)
+    return read_sampled(candidates,read)
+
+def read_sampled(candidates:list[int],read:Callable[[int],str|None])->dict[int,str]:
+    found={}
     samples,rest=ocr_sample(candidates)
     for group in (samples,rest):
-        if group is rest and not text_by_page:#if it failed with the samples we dont bother
+        if group is rest and not found:#if it failed with the samples we dont bother
             break
         for index in group:
-            img.seek(index)
-            text=run_ocr(prepare_frame(img),ocr)
-            if text is None:
-                continue
-            text_by_page[index]=text
-    return text_by_page
+            text=read(index)
+            if text is not None:
+                found[index]=text
+    return found
 
 def prepare_frame(img:Image.Image)->Image.Image:#cleans up the image for better readability
     curr_frame=ImageOps.exif_transpose(img)
@@ -204,7 +209,7 @@ def word_counts(text:str)->Counter:
     return Counter(w.lower() for w in LETTERS.findall(text))
 
 def plain(word:str)->str:
-    return "".join(c for c in unicodedata.normalize("NFD",word) if not unicodedata.combining(c))
+    return strip_accents(word,"NFD")
 
 def fix_lookalikes(text:str,greek:Counter,latin:Counter|None=None)->str:
     if latin is None:

@@ -6,7 +6,7 @@ from helpers.cli import loaded_after, run, setup
 
 # what reads files, and the model library (torch, seconds to load)
 READ_FILES = ["pandas", "pytesseract", "PIL", "pymupdf", "openpyxl", "docx", "pptx", "bs4", "libarchive", "tree_sitter",
-              "rag_fs.ingest.parsers", "rag_fs.ingest.pipeline", "rag_fs.ingest.chunker"]
+              "rag_fs.ingest.parsers", "rag_fs.ingest.pipeline", "rag_fs.ingest.chunker", "rag_fs.ingest.code_splitter"]
 MODEL = ["sentence_transformers", "torch", "transformers", "rag_fs.index.embedder", "rag_fs.index.vector_cache"]
 RUN = "from rag_fs.cli import main\nmain([sys.argv[1], sys.argv[-1], *sys.argv[2:-1]])"
 

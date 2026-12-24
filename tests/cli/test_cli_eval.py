@@ -1,76 +1,21 @@
 # alfa eval: every question is searched in every way, one line of the csv for each
-import csv
 import re
-import sys
 from dataclasses import replace
 from pathlib import Path
 
-import numpy as np
 import pytest
 
-from helpers.cli import MODELS, cli, fails, loaded_after, run, setup
+from helpers.cli import cli, fails, loaded_after, MODELS2, run, setup
+from helpers.cli_evals import add_questions, BM25, nothing_saved, QUERIES, rows, TEXTS, WAYS, whole
 from rag_fs.config import load_config
-from rag_fs.eval.label import load_queries, save_queries
+from rag_fs.eval.label import load_queries
 from rag_fs.ingest.file_scanner import file_sha256
-from rag_fs.models import Chunk, Document, GoldSpan, Query, save_jsonl
-
-TEXTS = {"home/lease.txt": "The rent of the flat is 450 euro every month.",
-         "home/cat.txt": "The cat is called Moka and eats twice a day.",
-         "σχολή/ασκηση.txt": "Η προθεσμία της άσκησης είναι στις 20 Μαΐου.",
-         "old/bills.txt": "The electricity of the flat was 80 euro in March."}
-MODELS2 = MODELS + "  reranker: fake/reranker\n"
-WAYS = [("bm25", "0"), ("bm25", "1"), ("dense", "0"), ("dense", "1"), ("hybrid", "0"), ("hybrid", "1")]
-
-
-def doc(path, text):
-    return Document(Path(path), "root_0", ".txt", text, 0.0, "prose", "ok", f"sha of {path}")
-
-
-def whole(path, text):
-    return Chunk(f"{path}#0-{len(text)}", Path(path), 0, len(text), text, text, "prose", "content_aware")
-
-
-def query(qid, text, path, answer, split, kind="prose", **more):
-    start = TEXTS[path].index(answer)
-    gold = [GoldSpan(Path(path), start, start + len(answer), answer, f"sha of {path}")]
-    return Query(qid, "t" + qid[1:], kind, split, text, gold, "me", language="en", **more)
-
-
-QUERIES = [query("q001", "how much is the rent of the flat", "home/lease.txt", "450 euro", "dev"),
-           query("q002", "Moka", "home/cat.txt", "Moka", "dev", "lexical", key_term="Moka", key_term_loc="content"),
-           query("q003", "προθεσμία άσκησης", "σχολή/ασκηση.txt", "20 Μαΐου", "test")]
-
-
-class FakeCrossEncoder:
-    made = 0
-
-    def __init__(self, name, device=None, local_files_only=False):
-        FakeCrossEncoder.made += 1
-        self.max_seq_length = 8192
-        self.device = "cpu"
-
-    def half(self):
-        return self
-
-    # the longest text first, whatever the question
-    def predict(self, pairs, batch_size=32, show_progress_bar=None, **_):
-        return np.array([len(text) for _, text in pairs], dtype=np.float32)
-
-
-@pytest.fixture
-def cross(fake, monkeypatch):
-    FakeCrossEncoder.made = 0
-    monkeypatch.setattr(sys.modules["sentence_transformers"], "CrossEncoder", FakeCrossEncoder, raising=False)
-    return FakeCrossEncoder
+from rag_fs.models import save_jsonl
 
 
 def make(here, capsys, queries=QUERIES, texts=TEXTS, models=MODELS2, retrieval="  pool_size: 30\n", embed=True):
     yaml_file = setup(here, [whole(*item) for item in texts.items()], models=models, retrieval=retrieval)
-    text = yaml_file.read_text(encoding="utf-8")
-    yaml_file.write_text(text.replace("ingest:\n", "ingest:\n  documents: documents.jsonl\n")
-                         + "eval:\n  queries: questions.jsonl\n  results: out/results\n", encoding="utf-8")
-    save_jsonl([doc(*item) for item in TEXTS.items()], here / "documents.jsonl")
-    save_queries(queries, here / "questions.jsonl")
+    add_questions(here, yaml_file, queries)
     cli("index", yaml_file)
     if embed:
         cli("embed", yaml_file)
@@ -91,20 +36,6 @@ def words(here, capsys):
     return make(here, capsys, models="", embed=False)
 
 
-BM25 = ("--mode", "bm25", "--no-rerank")
-
-
-def rows(here, name=None):
-    files = [here / "out" / "results" / f"{name}.csv"] if name else sorted((here / "out" / "results").glob("*.csv"))
-    assert len(files) == 1
-    with open(files[0], encoding="utf-8", newline="") as f:
-        return list(csv.DictReader(f))
-
-
-def nothing_saved(here):
-    return not (here / "out" / "results").exists()
-
-
 # ---------- the usual run ----------
 
 def test_all_the_ways_on_dev(evals, here, capsys):
@@ -117,7 +48,7 @@ def test_all_the_ways_on_dev(evals, here, capsys):
 
 def test_the_models_load_once(evals, fake, cross, capsys):
     run(capsys, "eval", evals)
-    assert len(fake.made) == 1 and cross.made == 1
+    assert len(fake.made) == 1 and len(cross.made) == 1
 
 
 # worked out by hand: both flat files have words of q001, and the reranker puts the longest first
@@ -265,7 +196,7 @@ def stopped(here, capsys, yaml_file, *flags):
 def change(here, **changes):
     queries = load_queries(here / "questions.jsonl")
     queries[0] = replace(queries[0], **changes)
-    save_queries(queries, here / "questions.jsonl")
+    save_jsonl(queries, here / "questions.jsonl")
 
 
 def test_no_questions(words, here, capsys):
@@ -308,7 +239,7 @@ def test_chunks_of_older_documents(here, capsys):
     assert "home/lease.txt" in err and "chunk" in err
 
 
-@pytest.mark.parametrize("top_k", ["3", "0", "five", "5.5", "true"])
+@pytest.mark.parametrize("top_k", ["4", "3", "1"])
 def test_top_k_less_than_the_metrics_look_at(here, capsys, top_k):
     err = stopped(here, capsys, make(here, capsys, models="", embed=False, retrieval=f"  top_k: {top_k}\n"))
     assert "top_k" in err and "5" in err

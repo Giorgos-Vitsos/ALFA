@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from helpers.chunks import chunk
+from rag_fs.models import UserError
 from rag_fs.index import store, vectors
 from rag_fs.index.store import SearchIndex
 from rag_fs.index.vectors import VectorIndex
@@ -113,12 +114,12 @@ def test_failed_save_keeps_the_old_file(saved, path):
 # --- a file that must not be used: an error that says what to do ---
 
 def test_no_file(saved, path):
-    with pytest.raises(FileNotFoundError, match=saved.command):
+    with pytest.raises(UserError, match=saved.command):
         load(saved, path)
 
 
 def test_folder_in_its_place(saved, tmp_path):
-    with pytest.raises(FileNotFoundError, match=saved.command):
+    with pytest.raises(UserError, match=saved.command):
         load(saved, tmp_path)
 
 

@@ -1,35 +1,12 @@
 from pathlib import Path
 from rag_fs.config import ContextConfig
-from rag_fs.models import Chunk,Hit,Source
+from rag_fs.models import Chunk,Hit,Source,UserError
+from rag_fs.utils import widen_end,widen_start
 
 def widen(text:str,start:int,end:int,margin:int,whole:int)->tuple[int,int]:
     if len(text)<=whole:#we return small files whole
         return 0,len(text)
     return widen_start(text,start,margin),widen_end(text,end,margin)
-
-def widen_start(text:str,start:int,margin:int)->int:
-    new_start=max(start-margin,0)
-    limit=max(new_start-margin,0)#2*margin
-    line=text.rfind("\n",max(limit-1,0),new_start)
-    if line!=-1:#found new line so we start there
-        return line+1
-    if limit==0:#start of file
-        return 0
-    while new_start<start and not text[new_start-1].isspace():#no newline so we start from there without breaking a word
-        new_start+=1
-    return new_start
-
-def widen_end(text:str,end:int,margin:int)->int:
-    new_end=min(end+margin,len(text))
-    limit=min(new_end+margin,len(text))
-    line=text.find("\n",new_end,limit+1)
-    if line!=-1:
-        return line
-    if limit==len(text):
-        return limit
-    while new_end>end and not text[new_end].isspace():
-        new_end-=1
-    return new_end
 
 def join_spans(spans:list[tuple[int,int]])->list[tuple[int,int]]:#fixes chunks from same file
     joined=[]
@@ -72,7 +49,7 @@ def build_sources(hits:list[Hit],chunks:dict[str,Chunk],texts:dict[Path,str],con
         chunk=chunks[hit.chunk_id]
         path,start,end=chunk.file_path,chunk.char_start,chunk.char_end
         if path not in texts or texts[path][start:end]!=chunk.text:
-            raise ValueError(f"the text of {path} is not the one that was chunked, run chunk again")
+            raise UserError(f"the text of {path} is not the one that was chunked, run chunk again")
         wide_start,wide_end=widen(texts[path],start,end,config.margin,config.whole_file)
         wide_text=texts[path][wide_start:wide_end]
         if wide_text.strip() and seen.get(wide_text,path)!=path:#a copy

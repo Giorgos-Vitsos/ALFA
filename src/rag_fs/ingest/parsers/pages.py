@@ -42,19 +42,23 @@ def drop_repeated_edges(pages:list[list[str]])->tuple[list[list[str]],list[tuple
                 if index<2 or index >=len(paragraphs)-2:
                     texts.append(text)
         edges.append(texts)
+    marked=[[(text,text,index<2 or index>=len(paragraphs)-2) for index,text in enumerate(paragraphs)] for paragraphs in pages]
+    return drop_repeated(marked,edges)
+
+def drop_repeated(pages:list[list[tuple]],edges:list[list[str]])->tuple[list[list],list[tuple[int,str]]]:
     repeated,variants=count_edges(edges,len(pages))
     output=[]
     titles=[]
     seen=set()
-    for page_index,paragraphs in enumerate(pages):
+    for page_index,blocks in enumerate(pages):#we pass again and remove the repeating ones
         kept=[]
-        for index,text in enumerate(paragraphs):
-            if edge_key(text) in repeated and (index<2 or index >=len(paragraphs)-2):#we drop edges that repeat
-                if len(variants[edge_key(text)])==1 and edge_key(text) not in seen:#if it has no variants then its probably a title
-                    seen.add(edge_key(text))
-                    titles.append((page_index,text))
-                continue
-            kept.append(text)
+        for text,item,on_edge in blocks:
+            key=edge_key(text)
+            if not on_edge or key not in repeated:#we drop edges that repeat
+                kept.append(item)
+            elif len(variants[key])==1 and key not in seen:#if it has no variants then its probably a title
+                seen.add(key)
+                titles.append((page_index,text))
         output.append(kept)
     return output,titles
 

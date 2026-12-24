@@ -37,3 +37,14 @@ FUNCTIONS = "\n".join(
     f"def f{i}(x):\n" + "\n".join(f"    y{j} = x + {j}" + ("\n" if j % 4 == 3 else "") for j in range(i % 9 + 1))
     + ("\n\n" + "    # " + "λέξη " * 30 if i % 13 == 0 else "") + "\n"
     for i in range(80))
+
+
+def numbered(count):
+    return " ".join(f"w{i}" for i in range(count))
+
+
+# a text with every kind of thing that a section can have, and a long text of words
+FENCE = "```"
+LONG = ("Εισαγωγικό κείμενο.\n\n# Κεφάλαιο 1\n\nΠρώτη παράγραφος.\n\n## 1.1\n\n" + "λέξη " * 300
+        + f"\n\n{FENCE}\n# σχόλιο\n{FENCE}\n\n#: 1; Όνομα: Μαρία\n\n### 1.1.1\n\nτέλος  \n\n\n# Κεφάλαιο 2\n")
+MIXED = " ".join(f"λέξη{i}," + ("\n\n" if i % 37 == 0 else "") for i in range(1000))

@@ -4,11 +4,10 @@ import re
 
 import pytest
 
-import rag_fs.cli
-from helpers.cli import (
-    SAME_WORDS, WORDS, answers, ask, bm25_setup, chunks_file, cli, fails, index_file, results, run, search,
-)
+import rag_fs.saved
+from helpers.cli import answers, ask, bm25_setup, chunks_file, cli, fails, index_file, results, run, SAME_WORDS, search, WORDS
 from rag_fs.index.store import SearchIndex
+
 
 THESIS, CODE, NOTES, MONEY = [c.chunk_id for c in WORDS]
 
@@ -65,7 +64,7 @@ def test_ask_n(here, capsys, monkeypatch):
 
 # --text reads the chunks, which is slow: once, for all the questions
 def test_ask_text(indexed, capsys, monkeypatch):
-    calls = count_calls(monkeypatch, rag_fs.cli, "load_jsonl")
+    calls = count_calls(monkeypatch, rag_fs.saved, "load_jsonl")
     out = ask(capsys, monkeypatch, indexed, "πτυχιακή\nrent\n", "--text")
     assert out.index(THESIS) < out.index(WORDS[0].index_text) < out.index(MONEY) < out.index(WORDS[3].index_text)
     assert len(calls) == 1

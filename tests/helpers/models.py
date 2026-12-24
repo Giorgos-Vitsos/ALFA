@@ -49,3 +49,25 @@ class FakeSentenceTransformer:
 
 def encoded_texts(fake):
     return [text for call in fake.encoded for text in call["texts"]]
+
+
+# the same for the reranker: the longest text first, whatever the question; a test can put its own score_of
+class FakeCrossEncoder:
+    made: list = []
+    calls: list = []
+    missing: set = set()
+    score_of = staticmethod(len)
+
+    def __init__(self, name, device=None, local_files_only=False):
+        if name in FakeCrossEncoder.missing:
+            raise OSError("not in the cache")
+        FakeCrossEncoder.made.append((name, device, local_files_only))
+        self.max_seq_length = 8192
+        self.device = "cpu"
+
+    def half(self):
+        return self
+
+    def predict(self, pairs, batch_size=32, show_progress_bar=None, **_):
+        FakeCrossEncoder.calls.append(list(pairs))
+        return np.array([self.score_of(text) for _, text in pairs], dtype=np.float32)

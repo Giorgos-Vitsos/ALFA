@@ -3,11 +3,10 @@ from datetime import date
 from itertools import islice
 import re
 import readline#used for arrow keys
-from rag_fs.eval.label import TYPES,Match,around,find_answer,EMPTY_FILE,find_text,fold,key_term_place,load_queries,make_span,missing_types,next_qid,save_queries,search_documents,search_files
+from rag_fs.eval.label import Match,around,find_answer,EMPTY_FILE,find_text,fold,key_term_place,load_queries,make_span,missing_types,next_qid,search_documents,search_files
 from rag_fs.index.greeklish import GREEK
-from rag_fs.models import Document,GoldSpan,Query
+from rag_fs.models import LANGUAGES,TYPES,Document,GoldSpan,Query,save_jsonl
 
-LANGUAGES=("en","el","greeklish")
 PAGE=10#number of results
 
 class Back(Exception):
@@ -38,7 +37,7 @@ def label_questions(documents:list[Document],path,author:str|None)->None:
                 print("the question was not saved")
                 continue
             queries.append(query)
-            save_queries(queries,path)
+            save_jsonl(queries,path)
             print(f"saved {query.qid}")
     except (EOFError,KeyboardInterrupt):
         print()

@@ -1,9 +1,8 @@
 import sqlite3
 import zlib
 from pathlib import Path
-from rag_fs.ingest.file_scanner import ScannedFile
+from rag_fs.ingest.file_scanner import ScannedFile,make_doc
 from rag_fs.models import Document
-from rag_fs.ingest.parsers import make_doc
 
 GOOD_STATUS={"ocr","ok","empty"}#empty means the file parsed correctly but its empty
 
@@ -22,13 +21,12 @@ def put_cached(db:sqlite3.Connection,doc:Document)->None:
         db.execute("INSERT OR REPLACE INTO texts VALUES (?, ?, ?, ?, ?)", (doc.sha256,doc.ext,data,doc.content_type,doc.parse_status))
 
 def get_cached(db:sqlite3.Connection,scanned:ScannedFile)->Document|None:
-    ext=scanned.rel_path.suffix.lower()
-    row=db.execute("SELECT text,content_type,parse_status FROM texts WHERE sha256=? AND ext=?", (scanned.sha256,ext)).fetchone()
+    row=db.execute("SELECT text,content_type,parse_status FROM texts WHERE sha256=? AND ext=?", (scanned.sha256,scanned.ext)).fetchone()
     if row is None:
         return None
     text_b,content_type,parse_status=row
     text=zlib.decompress(text_b).decode("utf-8")
-    return make_doc(ext,text,content_type,parse_status,scanned)
+    return make_doc(scanned,text,content_type,parse_status)
 
 def drop_cached(db:sqlite3.Connection,exts: list[str]|None=None)->None:
     with db:

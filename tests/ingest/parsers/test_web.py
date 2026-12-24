@@ -1,4 +1,4 @@
-# html, epub and notebooks
+# html, epub, jupyter notebooks and plain xml
 import json
 import time
 import zipfile
@@ -8,9 +8,8 @@ import pytest
 
 from helpers.cases import cases
 from helpers.parsing import parse_one
-from rag_fs.config import CorpusConfig
-from rag_fs.ingest.file_scanner import scan
 from rag_fs.ingest.parsers.web import html_text
+
 
 NBSP = chr(0xa0)
 FI = chr(0xfb01)
@@ -103,163 +102,6 @@ def test_html_huge_span():
 def test_parse_file_html(tmp_path, name):
     doc = parse_one(tmp_path, name, f"<p>Α{NBSP}Β</p>".encode("utf-8"))
     assert (doc.parse_status, doc.content_type, doc.raw_text) == ("ok", "prose", "Α Β")
-
-
-# xml: the text between the tags, one line for each element that has text of its own: (xml, text)
-XML_CASES = {
-    "text of the elements, no tags and no attributes": (
-        '<note date="2024-05-01" id="17"><title>Εξέταση Λογικής</title>'
-        "<body>Η εξέταση είναι την Πέμπτη στις 10:00.</body></note>",
-        "Εξέταση Λογικής\nΗ εξέταση είναι την Πέμπτη στις 10:00."),
-    "an element with words in other elements is one line": (
-        "<doc><p>Η <b>εξέταση</b> είναι <i>αύριο</i>.</p></doc>", "Η εξέταση είναι αύριο."),
-    "an element whose own text comes after another element": (
-        "<doc><p><b>Η</b> εξέταση είναι αύριο.</p></doc>", "Η εξέταση είναι αύριο."),
-    "spaces and new lines inside an element": ("<r><t>Πρώτη\n      συνέχεια</t></r>", "Πρώτη συνέχεια"),
-    "namespaces, cdata, comments and processing instructions": (
-        '<?xml version="1.0"?><n:doc xmlns:n="urn:x"><!-- σχόλιο --><?app x?><n:code><![CDATA[if (a < b) return;]]></n:code></n:doc>',
-        "if (a < b) return;"),
-    "entity of the file itself": ('<!DOCTYPE r [<!ENTITY e "Γεια">]><r><t>&e; σου</t></r>', "Γεια σου"),
-}
-
-
-@cases("xml, expected", XML_CASES)
-def test_parse_file_xml(tmp_path, xml, expected):
-    doc = parse_one(tmp_path, "notes.xml", xml.encode("utf-8"))
-    assert (doc.parse_status, doc.content_type, doc.raw_text) == ("ok", "prose", expected)
-
-
-# the encoding written in the first line of the xml is used
-def test_parse_file_xml_greek_encoding(tmp_path):
-    data = '<?xml version="1.0" encoding="iso-8859-7"?><r><t>Γεια σου</t></r>'.encode("iso-8859-7")
-    assert parse_one(tmp_path, "notes.xml", data).raw_text == "Γεια σου"
-
-
-# settings of programs keep everything in attributes: nothing to read
-def test_parse_file_xml_only_attributes(tmp_path):
-    data = b'<section name="Workbench"><item key="width" value="800"/><item key="height" value="600"/></section>'
-    doc = parse_one(tmp_path, "dialog_settings.xml", data)
-    assert (doc.parse_status, doc.raw_text) == ("empty", "")
-
-
-# an xml that is broken, or that grows by expanding entities (billion laughs), fails
-BILLION_LAUGHS = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">'
-                  + "".join(f'<!ENTITY lol{i} "{("&lol" + (str(i - 1) if i > 1 else "") + ";") * 10}">' for i in range(1, 10))
-                  + "]><lolz>&lol9;</lolz>")
-
-
-@pytest.mark.parametrize("data", [b"<r><t>open</r>", b"not xml at all", BILLION_LAUGHS.encode()],
-                         ids=["broken", "not xml", "billion laughs"])
-def test_parse_file_xml_that_fails(tmp_path, data):
-    start = time.monotonic()
-    doc = parse_one(tmp_path, "notes.xml", data)
-    assert (doc.parse_status, doc.raw_text) == ("failed", "")
-    assert time.monotonic() - start < 5
-
-
-# an entity that points to a file of the computer is never read
-def test_parse_file_xml_external_entity(tmp_path):
-    secret = tmp_path / "secret.txt"
-    secret.write_text("μυστικό", encoding="utf-8")
-    data = f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file://{secret}">]><r><t>&x;</t></r>'.encode()
-    assert "μυστικό" not in parse_one(tmp_path, "notes.xml", data).raw_text
-
-
-# notebooks
-def notebook(*cells):
-    return json.dumps({"cells": list(cells), "metadata": {}, "nbformat": 4, "nbformat_minor": 5}, ensure_ascii=False).encode()
-
-
-def markdown(text):
-    return {"cell_type": "markdown", "metadata": {}, "source": text.splitlines(keepends=True)}
-
-
-def code(text, *outputs):
-    return {"cell_type": "code", "metadata": {}, "execution_count": 1, "source": text, "outputs": list(outputs)}
-
-
-def stream(text, name="stdout"):
-    return {"output_type": "stream", "name": name, "text": text.splitlines(keepends=True)}
-
-
-def result(data, kind="execute_result"):
-    return {"output_type": kind, "data": data, "metadata": {}}
-
-
-PANDAS = ('<div><style scoped>.dataframe tbody tr th {vertical-align: top;}</style><table border="1" class="dataframe">'
-          "<thead><tr style=\"text-align: right;\"><th></th><th>Όνομα</th><th>Βαθμός</th></tr></thead>"
-          "<tbody><tr><th>0</th><td>Μαρία</td><td>9</td></tr><tr><th>1</th><td>Νίκος</td><td>7</td></tr></tbody></table></div>")
-PANDAS_PLAIN = "   Όνομα  Βαθμός\n0  Μαρία       9\n1  Νίκος       7"
-
-# (cells, text)
-NOTEBOOK_CASES = {
-    "code of only spaces gives nothing": ([markdown("Κείμενο"), code("  \n\n")], "Κείμενο"),
-    "raw cell and empty cells": (
-        [{"cell_type": "raw", "metadata": {}, "source": "Κείμενο raw."}, markdown(""), code("")], "Κείμενο raw."),
-    "source as one string or as lines": (
-        [{"cell_type": "markdown", "metadata": {}, "source": "Μία γραμμή.\nΚαι άλλη."}, markdown("Μία γραμμή.\nΚαι άλλη.")],
-        "Μία γραμμή.\nΚαι άλλη.\n\nΜία γραμμή.\nΚαι άλλη."),
-    "picture attached to a markdown cell": ([markdown("![Διάγραμμα ροής](attachment:image.png)")], "[Image: Διάγραμμα ροής]"),
-}
-
-
-# code cells are written between ``` lines, so the chunker can tell a # comment from a heading (D105)
-# (cells, text)
-NOTEBOOK_FENCE_CASES = {
-    "cells in order and the output after its code": (
-        [markdown("# Εργασία 1\nΔιαβάζουμε τα **δεδομένα**."), code("x = 1 + 1\nprint(x)", stream("2\n")),
-         markdown("Το αποτέλεσμα είναι σωστό.")],
-        "# Εργασία 1\n\nΔιαβάζουμε τα δεδομένα.\n\n```\nx = 1 + 1\nprint(x)\n```\n\n2\n\nΤο αποτέλεσμα είναι σωστό."),
-    "comment in a code cell": ([markdown("# Εργασία"), code("# φόρτωση\nx = 1")], "# Εργασία\n\n```\n# φόρτωση\nx = 1\n```"),
-    "code keeps its lines and spaces": (
-        [code("def f(x):\n    if x:\n        return 1\n")], "```\ndef f(x):\n    if x:\n        return 1\n```"),
-    "code that starts with spaces keeps them": ([code("    return x\n")], "```\n    return x\n```"),
-    "result as text": ([code("acc", result({"text/plain": "Ακρίβεια: 0.93"}))], "```\nacc\n```\n\nΑκρίβεια: 0.93"),
-    "pandas table from its html, not twice": (
-        [code("df", result({"text/html": PANDAS, "text/plain": PANDAS_PLAIN}))],
-        "```\ndf\n```\n\ncol1: 0; Όνομα: Μαρία; Βαθμός: 9\ncol1: 1; Όνομα: Νίκος; Βαθμός: 7"),
-    "no warnings, errors or pictures": (
-        [code("plot()", stream("FutureWarning: old\n", "stderr"),
-              {"output_type": "error", "ename": "ValueError", "evalue": "κακό", "traceback": ["Traceback"]},
-              result({"image/png": "iVBORw0KGgo=", "text/plain": "<Figure size 640x480 with 1 Axes>"}, "display_data"))],
-        "```\nplot()\n```"),
-    "display of text": ([code("show()", result({"text/plain": "Τέλος εκπαίδευσης"}, "display_data"))],
-                        "```\nshow()\n```\n\nΤέλος εκπαίδευσης"),
-    "widget of html without text": (
-        [code("w", result({"text/html": "<div id='w'></div><script>render()</script>", "text/plain": "HBox(children=())"}))],
-        "```\nw\n```"),
-}
-
-
-@cases("cells, expected", {**NOTEBOOK_CASES, **NOTEBOOK_FENCE_CASES})
-def test_parse_file_notebook(tmp_path, cells, expected):
-    doc = parse_one(tmp_path, "lab.ipynb", notebook(*cells))
-    assert (doc.parse_status, doc.content_type, doc.raw_text) == ("ok", "prose", expected)
-
-
-# json that is not a notebook, or not json at all, fails
-@pytest.mark.parametrize("data", [b'{"a": 1}', b'{"cells": "none"}', b"[1, 2]", b"{not json"],
-                         ids=["no cells", "cells not a list", "a list", "broken"])
-def test_parse_file_notebook_that_fails(tmp_path, data):
-    assert parse_one(tmp_path, "lab.ipynb", data).parse_status == "failed"
-
-
-# json is read as it is written, like code: no character is changed
-def test_parse_file_json(tmp_path):
-    text = '{"dependencies": {"com.unity.ugui": "1.0.0"}, "name": "' + FI + "le" + NBSP + 'x"}'
-    doc = parse_one(tmp_path, "manifest.json", text.encode("utf-8"))
-    assert (doc.parse_status, doc.content_type, doc.raw_text) == ("ok", "code", text)
-
-
-# the folder that NetBeans makes for every project holds only its settings
-def test_nbproject_is_ignored(tmp_path):
-    root = tmp_path / "corpus"
-    (root / "Lab1" / "nbproject").mkdir(parents=True)
-    (root / "Lab1" / "nbproject" / "project.xml").write_text("<project/>", encoding="utf-8")
-    (root / "Lab1" / "Main.java").write_text("class Main {}", encoding="utf-8")
-    result = scan(CorpusConfig(roots=[root]))
-    assert [f.rel_path.as_posix() for f in result.files] == ["Lab1/Main.java"]
-    assert [(p.name, r) for p, r in result.ignored] == [("nbproject", "ignored_dir")]
 
 
 # epub (D98): a zip of XHTML pages; the book is the pages of the spine, in its order
@@ -362,3 +204,144 @@ def test_read_epub_failed(tmp_path, make):
 def test_read_epub_empty(tmp_path):
     doc = epub_doc(tmp_path, pages={"c1.xhtml": page("<p>x</p>")}, spine=[])
     assert doc.parse_status == "empty"
+
+
+# --- jupyter notebooks: the text, the code and the results of the cells ---
+
+def notebook(*cells):
+    return json.dumps({"cells": list(cells), "metadata": {}, "nbformat": 4, "nbformat_minor": 5}, ensure_ascii=False).encode()
+
+
+def markdown(text):
+    return {"cell_type": "markdown", "metadata": {}, "source": text.splitlines(keepends=True)}
+
+
+def code(text, *outputs):
+    return {"cell_type": "code", "metadata": {}, "execution_count": 1, "source": text, "outputs": list(outputs)}
+
+
+def stream(text, name="stdout"):
+    return {"output_type": "stream", "name": name, "text": text.splitlines(keepends=True)}
+
+
+def result(data, kind="execute_result"):
+    return {"output_type": kind, "data": data, "metadata": {}}
+
+
+PANDAS = ('<div><style scoped>.dataframe tbody tr th {vertical-align: top;}</style><table border="1" class="dataframe">'
+          "<thead><tr style=\"text-align: right;\"><th></th><th>Όνομα</th><th>Βαθμός</th></tr></thead>"
+          "<tbody><tr><th>0</th><td>Μαρία</td><td>9</td></tr><tr><th>1</th><td>Νίκος</td><td>7</td></tr></tbody></table></div>")
+PANDAS_PLAIN = "   Όνομα  Βαθμός\n0  Μαρία       9\n1  Νίκος       7"
+
+# (cells, text)
+NOTEBOOK_CASES = {
+    "code of only spaces gives nothing": ([markdown("Κείμενο"), code("  \n\n")], "Κείμενο"),
+    "raw cell and empty cells": (
+        [{"cell_type": "raw", "metadata": {}, "source": "Κείμενο raw."}, markdown(""), code("")], "Κείμενο raw."),
+    "source as one string or as lines": (
+        [{"cell_type": "markdown", "metadata": {}, "source": "Μία γραμμή.\nΚαι άλλη."}, markdown("Μία γραμμή.\nΚαι άλλη.")],
+        "Μία γραμμή.\nΚαι άλλη.\n\nΜία γραμμή.\nΚαι άλλη."),
+    "picture attached to a markdown cell": ([markdown("![Διάγραμμα ροής](attachment:image.png)")], "[Image: Διάγραμμα ροής]"),
+}
+
+# code cells are written between ``` lines, so the chunker can tell a # comment from a heading (D105)
+# (cells, text)
+NOTEBOOK_FENCE_CASES = {
+    "cells in order and the output after its code": (
+        [markdown("# Εργασία 1\nΔιαβάζουμε τα **δεδομένα**."), code("x = 1 + 1\nprint(x)", stream("2\n")),
+         markdown("Το αποτέλεσμα είναι σωστό.")],
+        "# Εργασία 1\n\nΔιαβάζουμε τα δεδομένα.\n\n```\nx = 1 + 1\nprint(x)\n```\n\n2\n\nΤο αποτέλεσμα είναι σωστό."),
+    "comment in a code cell": ([markdown("# Εργασία"), code("# φόρτωση\nx = 1")], "# Εργασία\n\n```\n# φόρτωση\nx = 1\n```"),
+    "code keeps its lines and spaces": (
+        [code("def f(x):\n    if x:\n        return 1\n")], "```\ndef f(x):\n    if x:\n        return 1\n```"),
+    "code that starts with spaces keeps them": ([code("    return x\n")], "```\n    return x\n```"),
+    "result as text": ([code("acc", result({"text/plain": "Ακρίβεια: 0.93"}))], "```\nacc\n```\n\nΑκρίβεια: 0.93"),
+    "pandas table from its html, not twice": (
+        [code("df", result({"text/html": PANDAS, "text/plain": PANDAS_PLAIN}))],
+        "```\ndf\n```\n\ncol1: 0; Όνομα: Μαρία; Βαθμός: 9\ncol1: 1; Όνομα: Νίκος; Βαθμός: 7"),
+    "no warnings, errors or pictures": (
+        [code("plot()", stream("FutureWarning: old\n", "stderr"),
+              {"output_type": "error", "ename": "ValueError", "evalue": "κακό", "traceback": ["Traceback"]},
+              result({"image/png": "iVBORw0KGgo=", "text/plain": "<Figure size 640x480 with 1 Axes>"}, "display_data"))],
+        "```\nplot()\n```"),
+    "display of text": ([code("show()", result({"text/plain": "Τέλος εκπαίδευσης"}, "display_data"))],
+                        "```\nshow()\n```\n\nΤέλος εκπαίδευσης"),
+    "widget of html without text": (
+        [code("w", result({"text/html": "<div id='w'></div><script>render()</script>", "text/plain": "HBox(children=())"}))],
+        "```\nw\n```"),
+}
+
+
+@cases("cells, expected", {**NOTEBOOK_CASES, **NOTEBOOK_FENCE_CASES})
+def test_parse_file_notebook(tmp_path, cells, expected):
+    doc = parse_one(tmp_path, "lab.ipynb", notebook(*cells))
+    assert (doc.parse_status, doc.content_type, doc.raw_text) == ("ok", "prose", expected)
+
+
+# json that is not a notebook, or not json at all, fails
+@pytest.mark.parametrize("data", [b'{"a": 1}', b'{"cells": "none"}', b"[1, 2]", b"{not json"],
+                         ids=["no cells", "cells not a list", "a list", "broken"])
+def test_parse_file_notebook_that_fails(tmp_path, data):
+    assert parse_one(tmp_path, "lab.ipynb", data).parse_status == "failed"
+
+
+# --- plain xml: the text between the tags ---
+
+# xml: the text between the tags, one line for each element that has text of its own: (xml, text)
+XML_CASES = {
+    "text of the elements, no tags and no attributes": (
+        '<note date="2024-05-01" id="17"><title>Εξέταση Λογικής</title>'
+        "<body>Η εξέταση είναι την Πέμπτη στις 10:00.</body></note>",
+        "Εξέταση Λογικής\nΗ εξέταση είναι την Πέμπτη στις 10:00."),
+    "an element with words in other elements is one line": (
+        "<doc><p>Η <b>εξέταση</b> είναι <i>αύριο</i>.</p></doc>", "Η εξέταση είναι αύριο."),
+    "an element whose own text comes after another element": (
+        "<doc><p><b>Η</b> εξέταση είναι αύριο.</p></doc>", "Η εξέταση είναι αύριο."),
+    "spaces and new lines inside an element": ("<r><t>Πρώτη\n      συνέχεια</t></r>", "Πρώτη συνέχεια"),
+    "namespaces, cdata, comments and processing instructions": (
+        '<?xml version="1.0"?><n:doc xmlns:n="urn:x"><!-- σχόλιο --><?app x?><n:code><![CDATA[if (a < b) return;]]></n:code></n:doc>',
+        "if (a < b) return;"),
+    "entity of the file itself": ('<!DOCTYPE r [<!ENTITY e "Γεια">]><r><t>&e; σου</t></r>', "Γεια σου"),
+}
+
+
+@cases("xml, expected", XML_CASES)
+def test_parse_file_xml(tmp_path, xml, expected):
+    doc = parse_one(tmp_path, "notes.xml", xml.encode("utf-8"))
+    assert (doc.parse_status, doc.content_type, doc.raw_text) == ("ok", "prose", expected)
+
+
+# the encoding written in the first line of the xml is used
+def test_parse_file_xml_greek_encoding(tmp_path):
+    data = '<?xml version="1.0" encoding="iso-8859-7"?><r><t>Γεια σου</t></r>'.encode("iso-8859-7")
+    assert parse_one(tmp_path, "notes.xml", data).raw_text == "Γεια σου"
+
+
+# settings of programs keep everything in attributes: nothing to read
+def test_parse_file_xml_only_attributes(tmp_path):
+    data = b'<section name="Workbench"><item key="width" value="800"/><item key="height" value="600"/></section>'
+    doc = parse_one(tmp_path, "dialog_settings.xml", data)
+    assert (doc.parse_status, doc.raw_text) == ("empty", "")
+
+
+# an xml that is broken, or that grows by expanding entities (billion laughs), fails
+BILLION_LAUGHS = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">'
+                  + "".join(f'<!ENTITY lol{i} "{("&lol" + (str(i - 1) if i > 1 else "") + ";") * 10}">' for i in range(1, 10))
+                  + "]><lolz>&lol9;</lolz>")
+
+
+@pytest.mark.parametrize("data", [b"<r><t>open</r>", b"not xml at all", BILLION_LAUGHS.encode()],
+                         ids=["broken", "not xml", "billion laughs"])
+def test_parse_file_xml_that_fails(tmp_path, data):
+    start = time.monotonic()
+    doc = parse_one(tmp_path, "notes.xml", data)
+    assert (doc.parse_status, doc.raw_text) == ("failed", "")
+    assert time.monotonic() - start < 5
+
+
+# an entity that points to a file of the computer is never read
+def test_parse_file_xml_external_entity(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("μυστικό", encoding="utf-8")
+    data = f'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file://{secret}">]><r><t>&x;</t></r>'.encode()
+    assert "μυστικό" not in parse_one(tmp_path, "notes.xml", data).raw_text

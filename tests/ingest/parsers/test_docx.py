@@ -7,7 +7,7 @@ from docx.shared import Inches
 
 from helpers.cases import cases
 from helpers.office import W_NS
-from rag_fs.ingest.parsers.office import field_address, read_docx
+from rag_fs.ingest.parsers.office import read_docx
 
 
 # a table inside a table cell (common in forms)
@@ -272,27 +272,3 @@ def test_read_docx_field_inside_a_link_field(tmp_path):
     inner = field(" PAGE ", "3")
     parts = field(' HYPERLINK "https://x.gr/guide" ', "σελίδα ")[:-1] + inner + ['<w:r><w:fldChar w:fldCharType="end"/></w:r>']
     assert read_docx(docx_with_xml(tmp_path, "Δες τη ", parts, ".")) == "Δες τη σελίδα 3 (https://x.gr/guide)."
-
-
-# (code of a field, address)
-FIELD_ADDRESS_CASES = {
-    "address in quotes": (' HYPERLINK "https://x.gr/guide" ', "https://x.gr/guide"),
-    "address without quotes": (" HYPERLINK https://x.gr/guide ", "https://x.gr/guide"),
-    "small letters": (' hyperlink "https://x.gr/guide" ', "https://x.gr/guide"),
-    "tooltip before the address": (' HYPERLINK \\o "Ο οδηγός" "https://x.gr/guide" ', "https://x.gr/guide"),
-    "window without quotes before the address": (" HYPERLINK \\t _blank https://x.gr/guide ", "https://x.gr/guide"),
-    "switch without an argument before the address": (' HYPERLINK \\n "https://x.gr/guide" ', "https://x.gr/guide"),
-    "place after the address": (' HYPERLINK "https://x.gr/guide" \\l "part2" ', "https://x.gr/guide"),
-    "only a place in the file": (' HYPERLINK \\l "_Toc1" ', ""),
-    "switch in capitals": (' HYPERLINK \\O "Ο οδηγός" "https://x.gr/guide" ', "https://x.gr/guide"),
-    "nothing after the word": (" HYPERLINK ", ""),
-    "empty quotes": (' HYPERLINK "" ', ""),
-    "another field": (" PAGE ", ""),
-    "a longer word": (' HYPERLINKS "https://x.gr/guide" ', ""),
-    "no code": ("", ""),
-}
-
-
-@cases("code, expected", FIELD_ADDRESS_CASES)
-def test_field_address(code, expected):
-    assert field_address(code) == expected

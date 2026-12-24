@@ -10,6 +10,7 @@ import pytest
 from helpers.files import CODE, NOTES, write, zip_bytes
 from helpers.parsing import read_all
 from rag_fs.config import CorpusConfig
+from rag_fs import utils
 from rag_fs.ingest import pipeline
 from rag_fs.ingest.cache import get_cached, open_cache
 from rag_fs.ingest.file_scanner import ScannedFile, scan
@@ -52,7 +53,7 @@ def statuses(docs):
 
 # the workers start with "forkserver": a clean process, safe when this one runs threads (numpy does)
 def test_workers_start_with_forkserver():
-    assert pipeline.START_METHOD == "forkserver"
+    assert utils.START_METHOD == "forkserver"
 
 
 # --- the same documents ---

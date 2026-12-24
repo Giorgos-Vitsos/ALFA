@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from helpers.chunks import chunk
+from rag_fs.models import UserError
 from rag_fs.index import store, vectors
 from rag_fs.index.store import SearchIndex, load_labeled, save_labeled
 from rag_fs.index.vectors import VectorIndex
@@ -163,7 +164,7 @@ def test_helpers_need_the_kind(tmp_path):
 
 
 def test_helpers_say_what_to_run(tmp_path):
-    with pytest.raises(FileNotFoundError, match="run make"):
+    with pytest.raises(UserError, match="run make"):
         load_labeled(tmp_path / "none.pkl", {"n": 1}, dict, "make")
 
 

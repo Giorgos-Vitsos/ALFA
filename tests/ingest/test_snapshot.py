@@ -5,6 +5,7 @@ from pathlib import Path, PureWindowsPath
 
 import pytest
 
+from rag_fs.models import UserError
 from rag_fs.ingest.file_scanner import ScannedFile
 from rag_fs.ingest.snapshot import build_snapshot, compare_snapshot, read_snapshot, snapshot_digest, write_snapshot
 
@@ -80,7 +81,7 @@ def test_write_and_read(tmp_path):
 def test_write_does_not_overwrite(tmp_path):
     path = tmp_path / "corpus_manifest.json"
     write_snapshot(build_snapshot(FILES), path)
-    with pytest.raises(FileExistsError):
+    with pytest.raises(UserError):
         write_snapshot(build_snapshot(FILES[:1]), path)
     assert read_snapshot(path)["count"] == 3
     write_snapshot(build_snapshot(FILES[:1]), path, force=True)

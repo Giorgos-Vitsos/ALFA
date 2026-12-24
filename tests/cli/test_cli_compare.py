@@ -3,9 +3,8 @@ import pytest
 
 from helpers.cli import cli, fails, loaded_after, run
 from rag_fs.config import Config
-from rag_fs.eval.compare import COLUMNS, METRICS
+from rag_fs.eval.rows import GROUPS, METRICS, load_rows
 from rag_fs.eval.run import save_run
-from rag_fs.eval.stats import load_rows
 
 
 def row(i, mode, rerank, rr, kind):
@@ -37,7 +36,7 @@ def test_the_file_does_not_change(results, capsys):
 
 
 @pytest.mark.parametrize("metric", list(METRICS))
-@pytest.mark.parametrize("by", list(COLUMNS))
+@pytest.mark.parametrize("by", list(GROUPS))
 def test_every_metric_and_group(results, capsys, metric, by):
     out, _ = run(capsys, "compare", results, "--metric", metric, "--by", by)
     assert metric in out and "nan" not in out and "None" not in out

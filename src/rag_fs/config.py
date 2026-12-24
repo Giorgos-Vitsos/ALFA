@@ -5,6 +5,10 @@ import logging
 
 log=logging.getLogger(__name__)
 
+def check_whole(name:str,value,least:int=1)->None:
+    if type(value) is not int or value<least:
+        raise ValueError(f"{name} in yaml should be an integer with value {least} or more")
+
 @dataclass(frozen=True)
 class CorpusConfig:
     roots: list[Path] = field(default_factory=list)
@@ -91,10 +95,10 @@ class ModelsConfig:
     reranker_max_tokens:int=1024
     reranker_batch_size:int=8
     def __post_init__(self):
-        for check in ["batch_size","embedding_max_tokens","reranker_max_tokens","reranker_batch_size"]:
-            value=getattr(self,check)
-            if type(value) is not int or value<1:
-                raise ValueError(f"{check} in yaml should be an integer with value 1 or more")
+        for name in ("batch_size","embedding_max_tokens","reranker_max_tokens","reranker_batch_size"):
+            check_whole(name,getattr(self,name))
+
+MODES=("bm25","dense","hybrid")
 
 @dataclass(frozen=True)
 class RetrievalConfig:
@@ -103,6 +107,13 @@ class RetrievalConfig:
     pool_size: int = 30
     top_k: int = 5
     rrf_k: int = 60
+    def __post_init__(self):
+        if self.retriever not in MODES:
+            raise ValueError(f"unknown mode {self.retriever} in retrieval.retriever, use one of {', '.join(MODES)}")
+        if type(self.rerank) is not bool:
+            raise ValueError("rerank in yaml should be true or false")
+        for name,least in [("pool_size",1),("top_k",1),("rrf_k",0)]:
+            check_whole(name,getattr(self,name),least)
 
 @dataclass(frozen=True)
 class LLMConfig:
@@ -116,10 +127,8 @@ class LLMConfig:
     def __post_init__(self):
         if self.provider not in ["none","server"]:
             raise ValueError(f"{self.provider} provider in yaml is not recognized, try none or server")
-        for check in ["max_tokens","timeout"]:
-            value=getattr(self,check)
-            if type(value) is not int or value<1:
-                raise ValueError(f"{check} in yaml should be an integer with value 1 or more")
+        for name in ("max_tokens","timeout"):
+            check_whole(name,getattr(self,name))
         if type(self.temperature) not in (int,float) or not (self.temperature>=0 and self.temperature<=2):
             raise ValueError("temperature in yaml should be an integer or float with value between 0 and 2")
         if self.provider=="none":
@@ -138,9 +147,7 @@ class ContextConfig:
     history_chars:int=1000
     def __post_init__(self):
         for name,least in [("margin",0),("whole_file",0),("max_chars",1),("history",0),("history_chars",1)]:
-            value=getattr(self,name)
-            if type(value) is not int or value<least:
-                raise ValueError(f"{name} in context should be an integer with value {least} or more")
+            check_whole(name,getattr(self,name),least)
 
 @dataclass(frozen=True)
 class IndexConfig:

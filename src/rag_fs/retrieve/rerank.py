@@ -1,33 +1,19 @@
 from collections.abc import Sequence
 import numpy as np
 from rag_fs.config import ModelsConfig
-from rag_fs.index.embedder import ModelNotDownloaded
+from rag_fs.models import UserError
+from rag_fs.index.embedder import LocalModel,load_local
 
 def load_cross_encoder(name,device:str|None):
-    from sentence_transformers import CrossEncoder
+    return load_local("CrossEncoder",name,device)
 
-    try:
-        return CrossEncoder(name,device=device,local_files_only=True)
-    except OSError as error:
-        raise ModelNotDownloaded(name) from error
-
-class Reranker:
+class Reranker(LocalModel):
     def __init__(self,config:ModelsConfig,loader=load_cross_encoder):
         if config.reranker.strip()=="":
-            raise ValueError("no reranker selection found")
-        if config.device=="auto":
-            device=None
-        else:
-            device=config.device
-        self.name=config.reranker
-        self.model=loader(config.reranker,device)
-        self.batch_size=config.reranker_batch_size
-        if self.model.max_seq_length is None:
-            self.model.max_seq_length=config.reranker_max_tokens
-        else:
-            self.model.max_seq_length=min(config.reranker_max_tokens,self.model.max_seq_length)
-        if str(self.model.device).startswith("cuda"):
-            self.model.half()
+            raise UserError("no reranker selection found")
+        super().__init__(config.reranker,config.device,config.reranker_batch_size,loader)
+        self.limit_tokens(config.reranker_max_tokens)
+        self.use_fp16()
 
     def score(self,question:str,texts:Sequence[str])->list[float]:#sequenc anything that is list like
         if not texts:
@@ -37,6 +23,5 @@ class Reranker:
         scores=np.asarray(scores,dtype=np.float64).reshape(-1)#some models give a col
         if len(scores)!=len(texts):
             raise ValueError(f"model {self.name} gave {len(scores)} scores for {len(texts)} texts")
-        if not np.isfinite(scores).all():
-            raise ValueError(f"model {self.name} has broken numbers that can happen from fp16. Try changing to fp32")
+        self.check_numbers(scores)
         return [float(s) for s in scores]

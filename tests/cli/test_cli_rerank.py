@@ -1,50 +1,26 @@
 # search with the reranker (D149): on or off from the yaml, --rerank / --no-rerank win over the yaml,
 # the score of the reranker is shown as R, the model and the texts load once
 import re
-import sys
 import time
 
-import numpy as np
 import pytest
 
-from helpers.cli import CHUNKS, MODELS, ask, cli, fails, load_index, results, run, search, setup
+from helpers.cli import ask, CHUNKS, cli, fails, load_index, MODELS, MODELS2, results, run, search, setup
 from rag_fs.index.greeklish import general_words, greek_question
+
 
 THESIS, CODE, NOTES, EMPTY = (c.chunk_id for c in CHUNKS)
 TEXTS = {c.chunk_id: c.index_text for c in CHUNKS}
 ID_OF = {text: chunk_id for chunk_id, text in TEXTS.items()}
-MODELS2 = MODELS + "  reranker: fake/reranker\n"
 SCORES = {THESIS: 1.25, CODE: -4.0, NOTES: -6.5, EMPTY: 7.5}
 BEST_FIRST = [EMPTY, THESIS, CODE, NOTES]
 
 
-class FakeCrossEncoder:
-    made: list = []
-    calls: list = []
-    missing: set = set()
-
-    def __init__(self, name, device=None, local_files_only=False):
-        if name in FakeCrossEncoder.missing:
-            raise OSError("not in the cache")
-        FakeCrossEncoder.made.append((name, device, local_files_only))
-        self.max_seq_length = 8192
-        self.device = "cpu"
-
-    def half(self):
-        return self
-
-    def predict(self, pairs, batch_size=32, show_progress_bar=None, **_):
-        FakeCrossEncoder.calls.append(list(pairs))
-        return np.array([SCORES[ID_OF[text]] for _, text in pairs], dtype=np.float32)
-
-
+# this reranker knows the score of every chunk
 @pytest.fixture
-def cross(fake, monkeypatch):
-    FakeCrossEncoder.made = []
-    FakeCrossEncoder.calls = []
-    FakeCrossEncoder.missing = set()
-    monkeypatch.setattr(sys.modules["sentence_transformers"], "CrossEncoder", FakeCrossEncoder, raising=False)
-    return FakeCrossEncoder
+def cross(cross, monkeypatch):
+    monkeypatch.setattr(cross, "score_of", staticmethod(lambda text: SCORES[ID_OF[text]]))
+    return cross
 
 
 def make(here, capsys, **changes):
@@ -155,8 +131,7 @@ def test_batch_size_of_the_yaml(here, fake, cross, capsys, monkeypatch):
 
 def test_bad_batch_size_loads_nothing(here, fake, cross, capsys):
     yaml_file = setup(here, models=MODELS2 + "  reranker_batch_size: 0\n", retrieval="")
-    with pytest.raises(ValueError, match="reranker_batch_size"):
-        cli("search", yaml_file, "retriever")
+    assert "reranker_batch_size" in fails(capsys, "search", yaml_file, "retriever")
     assert cross.made == [] and fake.made == []
 
 

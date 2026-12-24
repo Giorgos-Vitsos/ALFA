@@ -1,10 +1,17 @@
 # plain text: encodings, and the cleaning that every text gets (unicode, mojibake, polytonic)
 import docx
 import pytest
+from odf.opendocument import OpenDocumentText
 
 from helpers.cases import cases
+from helpers.opendocument import heading as odt_heading, para
 from helpers.parsing import built, parse_one
-from rag_fs.ingest.parsers.text import read_text, word_share
+from rag_fs.ingest.chunker import split_sections
+from rag_fs.ingest.parsers.text import field_address, heading, heading_level, image_note, read_text, slide_heading, word_share
+
+
+NBSP = chr(0xa0)
+FI = chr(0xfb01)
 
 
 # one read_text case: the text written in the given encoding
@@ -224,3 +231,86 @@ def test_parse_file_drops_invisible_characters(tmp_path):
 ], ids=["words with punctuation", "single letters", "digits and symbols", "half", "nothing"])
 def test_word_share(text, expected):
     assert word_share(text) == expected
+
+
+# json is read as it is written, like code: no character is changed
+def test_parse_file_json(tmp_path):
+    text = '{"dependencies": {"com.unity.ugui": "1.0.0"}, "name": "' + FI + "le" + NBSP + 'x"}'
+    doc = parse_one(tmp_path, "manifest.json", text.encode("utf-8"))
+    assert (doc.parse_status, doc.content_type, doc.raw_text) == ("ok", "code", text)
+
+
+# --- the small pieces that every office parser writes the same way: headings, pictures, links ---
+
+# word style name to heading level (0 means not a heading)
+@pytest.mark.parametrize("style, level", [
+    ("Title", 1), ("Heading 1", 1), ("Heading 2", 2), ("Heading 4", 4), ("Heading 9", 9),
+    ("Normal", 0), ("Caption", 0), ("Heading", 0), ("Heading Char", 0),
+])
+def test_heading_level(style, level):
+    assert heading_level(style) == level
+
+
+# (code of a field, address)
+FIELD_ADDRESS_CASES = {
+    "address in quotes": (' HYPERLINK "https://x.gr/guide" ', "https://x.gr/guide"),
+    "address without quotes": (" HYPERLINK https://x.gr/guide ", "https://x.gr/guide"),
+    "small letters": (' hyperlink "https://x.gr/guide" ', "https://x.gr/guide"),
+    "tooltip before the address": (' HYPERLINK \\o "Ο οδηγός" "https://x.gr/guide" ', "https://x.gr/guide"),
+    "window without quotes before the address": (" HYPERLINK \\t _blank https://x.gr/guide ", "https://x.gr/guide"),
+    "switch without an argument before the address": (' HYPERLINK \\n "https://x.gr/guide" ', "https://x.gr/guide"),
+    "place after the address": (' HYPERLINK "https://x.gr/guide" \\l "part2" ', "https://x.gr/guide"),
+    "only a place in the file": (' HYPERLINK \\l "_Toc1" ', ""),
+    "switch in capitals": (' HYPERLINK \\O "Ο οδηγός" "https://x.gr/guide" ', "https://x.gr/guide"),
+    "nothing after the word": (" HYPERLINK ", ""),
+    "empty quotes": (' HYPERLINK "" ', ""),
+    "another field": (" PAGE ", ""),
+    "a longer word": (' HYPERLINKS "https://x.gr/guide" ', ""),
+    "no code": ("", ""),
+}
+
+
+@cases("code, expected", FIELD_ADDRESS_CASES)
+def test_field_address(code, expected):
+    assert field_address(code) == expected
+
+
+# markdown has six levels: with more # the chunker would read a heading as text (L100)
+@pytest.mark.parametrize("level, expected", [(1, "# Τίτλος"), (6, "###### Τίτλος"), (7, "###### Τίτλος"), (9, "###### Τίτλος")])
+def test_heading(level, expected):
+    assert heading(level, "Τίτλος") == expected
+
+
+def deep_docx(path):
+    document = docx.Document()
+    document.add_heading("Deep", level=8)
+    document.add_paragraph("Body")
+    document.save(str(path))
+
+
+def deep_odt(path):
+    document = OpenDocumentText()
+    document.text.addElement(odt_heading(8, "Deep"))
+    document.text.addElement(para("Body"))
+    document.save(str(path))
+
+
+def deep_rtf(path):
+    path.write_text(r"{\rtf1\ansi\pard\outlinelevel7 Deep\par\pard Body\par}", encoding="ascii")
+
+
+@pytest.mark.parametrize("name, make", [("a.docx", deep_docx), ("a.odt", deep_odt), ("a.rtf", deep_rtf)], ids=["docx", "odt", "rtf"])
+def test_a_deep_heading_is_still_a_section(tmp_path, name, make):
+    make(tmp_path / name)
+    doc = parse_one(tmp_path, name, (tmp_path / name).read_bytes())
+    assert doc.raw_text == "###### Deep\n\nBody"
+    assert [title for *_, title in split_sections(doc.raw_text)] == ["Deep"]
+
+
+@pytest.mark.parametrize("number, title, expected", [(3, "Στόχοι", "# Slide 3: Στόχοι"), (3, "", "# Slide 3")])
+def test_slide_heading(number, title, expected):
+    assert slide_heading(number, title) == expected
+
+
+def test_image_note():
+    assert image_note("Χάρτης") == "[Image: Χάρτης]"

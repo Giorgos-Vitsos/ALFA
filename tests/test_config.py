@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 
 from helpers.cases import cases
-from rag_fs.config import ChunkingConfig, Config, CorpusConfig, IngestConfig, LLMConfig, load_config, merge_list
+from rag_fs.config import (
+    ChunkingConfig, Config, CorpusConfig, IngestConfig, LLMConfig, load_config, merge_list, MODES, RetrievalConfig,
+)
 
 
 # the settings of a yaml with this text
@@ -332,3 +334,18 @@ def test_llm_wrong_settings(wrong, name):
 
 def test_without_llm_the_address_is_not_needed():
     assert LLMConfig(provider="none", base_url="", model="").provider == "none"
+
+
+# wrong numbers stop at the start, with the name of the setting (L99)
+@pytest.mark.parametrize("name, value", [
+    ("top_k", 0), ("top_k", -1), ("top_k", "five"), ("top_k", 5.5), ("top_k", True), ("pool_size", 0), ("pool_size", "30"),
+    ("rrf_k", -1), ("rrf_k", 1.5), ("rerank", "yes"), ("rerank", 1), ("retriever", "BM25"), ("retriever", ""),
+])
+def test_retrieval_wrong_settings(name, value):
+    with pytest.raises(ValueError, match=name):
+        RetrievalConfig(**{name: value})
+
+
+@pytest.mark.parametrize("retriever", MODES)
+def test_retrieval_smallest_settings(retriever):
+    RetrievalConfig(retriever=retriever, rerank=False, top_k=1, pool_size=1, rrf_k=0)

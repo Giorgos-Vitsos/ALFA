@@ -1,9 +1,8 @@
 import re
 from dataclasses import dataclass,field,replace
 from pathlib import Path
-from .office import field_address,heading_level
 from .tables import format_rows
-from .text import clean_lines,with_address
+from .text import clean_lines,field_address,heading,heading_level,with_address
 
 RTF_TOKENS=re.compile(r"\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\(.)|([{}])|([^\\{}\r\n]+)|[\r\n]+",re.S)
 SKIP={"colortbl", "info", "pict", "object", "header", "headerl", "headerr", "headerf",
@@ -215,7 +214,7 @@ def add_paragraph(parts:list[str],paragraphs:list[str],table:dict,level:int)->No
         end_table(paragraphs,table)#par outside table ends all above tables
         if text:
             if level>0:#a heading is one line with # for its level
-                text="#"*level+" "+text.replace("\n"," ")
+                text=heading(level,text.replace("\n"," "))
             paragraphs.append(text)
 
 def paragraph_level(styles:dict[int,str],style:int,outline:int|None)->int:#0 for normal text

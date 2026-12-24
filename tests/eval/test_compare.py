@@ -15,45 +15,12 @@ from statistics import mean
 
 import pytest
 
-from rag_fs.eval.compare import METRICS, MIN_TOPICS, SEED, between, compare, means, pairs, print_comparison, split_by, ways
-from rag_fs.eval.rows import K, result_row
-from rag_fs.eval.stats import bootstrap, holm, interaction, mcnemar, wilcoxon_test
-from rag_fs.models import Hit, Query, RetrievalResult
-
-BM25, DENSE, HYBRID = ("bm25", 0), ("dense", 0), ("hybrid", 0)
-BM25_R, DENSE_R, HYBRID_R = ("bm25", 1), ("dense", 1), ("hybrid", 1)
-ALL = [BM25, BM25_R, DENSE, DENSE_R, HYBRID, HYBRID_R]
-
-
-def row(qid, way, rr=0.0, topic=None, kind="prose", recall=1, **more):
-    return {"qid": qid, "topic_id": topic or "t" + qid, "evidence_type": kind, "language": "en", "key_term_loc": "",
-            "mode": way[0], "rerank": float(way[1]), "recall": recall, "rr": rr, "hit_1": float(rr == 1), "hit_5": float(rr > 0),
-            "ndcg": rr, "ms_total": 10.0} | more
-
-
-# one topic for each number of a, b has the other numbers
-def two_ways(first, second, a=HYBRID, b=BM25, kind="prose", start=0, **more):
-    rows = []
-    for i, (x, y) in enumerate(zip(first, second, strict=True), start=start):
-        rows += [row(f"{i:03}", b, y, kind=kind, **more), row(f"{i:03}", a, x, kind=kind, **more)]
-    return rows
+from helpers.evals import ALL, BM25, BM25_R, DENSE, DENSE_R, HYBRID, HYBRID_R, row, two_ways
+from rag_fs.eval.compare import between, compare, means, MIN_TOPICS, pairs, SEED, split_by, ways
+from rag_fs.eval.stats import bootstrap, holm, interaction, wilcoxon_test
 
 
 # ---------- which ways and which comparisons ----------
-
-def test_the_metrics_look_at_columns_of_the_csv():
-    query = Query("q001", "t01", "prose", "dev", "?", [], "me", language="en")
-    hits = [Hit("a", "a", 1.0)]
-    columns = result_row(query, {"a"}, RetrievalResult("?", "bm25", hits, hits, {"total": 1.0}), "naive")
-    assert {column for column, _, _ in METRICS.values()} <= set(columns)
-    assert f"hit@{K}" in METRICS
-
-
-# yes/no metrics with mcnemar, decimals with wilcoxon, no test for the time (plan, step 13)
-def test_every_metric_has_the_right_test():
-    tests = {name: test for name, (_, test, _) in METRICS.items()}
-    assert tests == {"recall": mcnemar, "hit@1": mcnemar, "hit@5": mcnemar, "mrr": wilcoxon_test,
-                     "mrr-found": wilcoxon_test, "ndcg": wilcoxon_test, "ms": None}
 
 
 def test_all_the_comparisons_of_a_full_run():
@@ -236,50 +203,3 @@ def test_same_tables_every_time():
     assert compare(parts, "mrr") == compare(parts, "mrr") and means(parts, "mrr") == means(parts, "mrr")
     for line in means(parts, "mrr"):
         assert line["mean"] == pytest.approx(mean(r["rr"] for r in rows if (r["mode"], r["rerank"]) == line["way"]))
-
-
-# ---------- what is printed ----------
-
-def printed(capsys, rows, metric="mrr", column="evidence_type"):
-    print_comparison(rows, metric, column)
-    return capsys.readouterr().out
-
-
-def test_prints_the_three_tables(capsys):
-    prose = two_ways([1] * 8, [0.5] * 8)
-    lexical = two_ways([1] * 8, [0.75] * 8, kind="lexical", start=10)
-    out = printed(capsys, prose + lexical)
-    assert "0.625" in out and "+0.375" in out and "+0.250" in out
-    for text in ("16 questions", "prose", "lexical", "hybrid vs bm25", "prose - lexical"):
-        assert text in out
-    assert "nan" not in out and "None" not in out
-
-
-def test_small_p_is_not_printed_as_zero(capsys):
-    out = printed(capsys, two_ways([1] * 40, [0.5] * 40))
-    assert "<0.001" in out and " 0.000 " not in out
-
-
-def test_minus_zero_is_not_printed(capsys):
-    out = printed(capsys, two_ways([0.5] * 8, [0.50001] * 8))
-    assert "-0.000" not in out and "+0.000" in out
-
-
-def test_says_when_a_group_is_too_small(capsys):
-    out = printed(capsys, two_ways([1] * 8, [0] * 8) + two_ways([1], [0], kind="standalone", start=50))
-    assert "standalone" in out and f"{MIN_TOPICS} topics" in out
-
-
-def test_one_way_has_nothing_to_compare(capsys):
-    out = printed(capsys, [row(str(i), BM25, 0.5) for i in range(6)])
-    assert "0.500" in out and "nothing to compare" in out
-
-
-def test_the_time_prints_without_p(capsys):
-    out = printed(capsys, two_ways([1] * 6, [0] * 6), "ms")
-    assert "10.0" in out and "p" not in out.split()
-
-
-def test_too_few_topics_everywhere(capsys):
-    out = printed(capsys, two_ways([1, 1], [0, 0]))
-    assert "no averages" in out and f"{MIN_TOPICS} topics" in out and "nan" not in out

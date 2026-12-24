@@ -5,7 +5,7 @@ from odf import teletype
 from odf.opendocument import load, OpenDocument
 from odf.style import Style
 from .tables import cell_to_str,fill_merged,format_chart,format_rows,format_sheets
-from .text import clean_lines,with_address
+from .text import clean_lines,heading,image_note,slide_heading,with_address
 import io
 import zipfile
 import xml.etree.ElementTree as ET
@@ -101,7 +101,7 @@ def gather_data(node,headings:dict[str,int] | None)->list[str]:
             else:
                 level=headings.get(node.getAttribute("stylename"),0)
         if level>0:
-            text="#"*level+" "+text
+            text=heading(level,text)
         blocks.append(text)
         return blocks
     if tag=="table:table":
@@ -113,7 +113,7 @@ def gather_data(node,headings:dict[str,int] | None)->list[str]:
     if tag=="draw:frame":
         alt=odf_image_alt(node)
         if alt:
-            blocks.append(f"[Image: {alt}]")
+            blocks.append(image_note(alt))
     if tag=="draw:object":
         text=odf_chart(node)
         if text:
@@ -228,7 +228,7 @@ def read_odp(presentation)->str:
         if page.tagName!="draw:page":
             continue
         page_num+=1#we count only real pages
-        header=f"# Slide {page_num}"
+        title=""
         blocks=[]
         notes=""
         has_title=False#flag so we keep only one title
@@ -237,12 +237,10 @@ def read_odp(presentation)->str:
                 notes="\n".join(read_blocks(shape,None))#None because we dont have headers
             elif not has_title and shape.tagName=="draw:frame" and shape.getAttribute("class")=="title":
                 title=" ".join(read_blocks(shape,None)).replace("\n"," ")
-                if title:
-                    header=header+f": {title}"
                 has_title=True#empty title is still the title
             else: 
                 blocks.extend(odp_shape(shape))
-        output.append(header)
+        output.append(slide_heading(page_num,title))
         output.extend(blocks)
         if notes:
             output.append(f"Notes: {notes}")

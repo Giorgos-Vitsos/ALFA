@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-import unicodedata
 import re
+from rag_fs.utils import strip_accents
 
 STOP_WORDS = frozenset({
     "ο", "η", "το", "οι", "τα", "του", "τησ", "των", "τον", "την", "τουσ", "τισ",
@@ -23,14 +23,6 @@ COMPOUND=re.compile(r"\w+(?:(?::\\|://|[-./\\:@])\w+)*")
 @dataclass(frozen=True)
 class TokenizerOptions:
     stop_words:bool=True
-
-def strip_accents(text:str)->str:
-    normalized=unicodedata.normalize("NFKD", text)
-    output=[]
-    for c in normalized:
-        if unicodedata.combining(c)==0:#not combining
-            output.append(c)
-    return "".join(output)
 
 def normalize(text:str)->str:
     return strip_accents(text).lower().replace("ς","σ")

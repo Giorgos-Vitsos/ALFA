@@ -12,9 +12,8 @@ from pptx.shapes.graphfrm import GraphicFrame
 from pptx.shapes.group import GroupShape
 from pptx.presentation import Presentation as PptxPresentation
 from docx.oxml.ns import qn
-from .text import clean_lines,with_address
+from .text import clean_lines,field_address,heading,heading_level,image_note,slide_heading,with_address
 from pptx.oxml.ns import qn as pptx_qn
-import re
 from docx.oxml import parse_xml
 
 DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"#type of normal docx file
@@ -43,13 +42,9 @@ DOCX_SKIP={#tags without text of the document
 
 FALSE_VALUES=("0","false","off")
 
-FIELD_LINK=re.compile(r"\s*hyperlink\b(.*)",re.I|re.S)#the word HYPERLINK and what follows it
-FIELD_SWITCH=re.compile(r'\\[lot]\s+(?:"[^"]*"|\S+)|\\[mn]\b',re.I)#more arguments of a link field
-FIELD_ADDRESS=re.compile(r'\s*(?:"([^"]*)"|(\S+))')
 CHART="{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 DRAWING="{http://schemas.openxmlformats.org/drawingml/2006/main}"
 RELATION="{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-MC_ALTERNATE="{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"#a shape in a newer and an older form
 DGM="{http://schemas.openxmlformats.org/drawingml/2006/diagram}"#tags of a smartart
 
 def read_docx(path: Path)->str:
@@ -65,17 +60,6 @@ def docx_to_text(doc: DocxDocument)->str:
     for style in doc.styles:
         headings[style.style_id]=heading_level(str(style.name))
     return "\n\n".join(docx_blocks(doc.element.body,doc,headings))
-
-def heading_level(style_name:str)->int:
-    if style_name=="Title":
-        return 1
-    elif style_name.startswith("Heading"):
-        try:
-            return int(style_name.split()[-1])
-        except ValueError:
-            return 0
-    else:
-        return 0
 
 def docx_blocks(node,doc:DocxDocument,headings:dict[str,int] | None)->list[str]:
     blocks=[]
@@ -96,7 +80,7 @@ def docx_block(node,doc:DocxDocument,headings:dict[str,int] | None)->list[str]:
         return []
     if tag==qn("w:sdt") and is_toc(node):#the table of contents repeats data so we skip it
         return []
-    if tag==MC+"AlternateContent":
+    if tag==MC+"AlternateContent":#a shape in a newer and an older form
         return docx_blocks(node[0],doc,headings)#we read only node[0] because next node repeats the data
     return docx_blocks(node,doc,headings)#in wrappers and groups we search the children
 
@@ -122,7 +106,7 @@ def docx_paragraph(p,doc:DocxDocument,headings:dict[str,int] | None)->list[str]:
     if headings is not None and style is not None:#we add the headings
         level=headings.get(style.get(qn("w:val")),0)
     if level>0:
-        text="#"*level+" "+text
+        text=heading(level,text)
     blocks.append(text)
     return blocks
 
@@ -183,16 +167,6 @@ def add_text(text:str,parts:list[str],fields:list[dict])->None:#puts text in the
     elif fields[-1]["result"] is not None:#inside the result of a field
         fields[-1]["result"].append(text)
 
-def field_address(code:str)->str:
-    link=FIELD_LINK.match(code)
-    if link is None:
-        return ""
-    rest=FIELD_SWITCH.sub(" ",link.group(1))
-    address=FIELD_ADDRESS.match(rest)
-    if address is None:#no address found
-        return ""
-    return address.group(1) or address.group(2) or ""
-
 def docx_link(link,doc:DocxDocument)->str:
     relation=doc.part.rels.get(link.get(qn("r:id")))#the address is kept here
     if relation is None or not relation.is_external:
@@ -204,7 +178,7 @@ def docx_shape(shape,doc:DocxDocument,headings:dict[str,int] | None)->list[str]:
     for properties in outside_boxes(shape,WP_DOCPR):
         alt=(properties.get("descr") or properties.get("title") or "").strip()#we get either the desc or title or empty
         if alt:
-            blocks.append(f"[Image: {alt}]")
+            blocks.append(image_note(alt))
     for chart in outside_boxes(shape,CHART+"chart"):
         part=doc.part.related_parts.get(chart.get(RELATION+"id",""))
         if part is not None:
@@ -266,16 +240,13 @@ def pptx_to_text(ppt: PptxPresentation)->str:
             if title is not None and shape.shape_id==title.shape_id:#if we have a title we dont want to write it twice
                 continue
             block.extend(format_shape(shape))
-        header=f"# Slide {i+1}"
+        title_lines=[]
         if title is not None:#we build the header with the title if it exists
-            title_lines=[]
             for line in title.text_frame.text.replace("\x0b","\n").split("\n"):#title with multiple lines turns to single line
                 title_txt=line.strip()
                 if title_txt:
                     title_lines.append(title_txt)
-            if title_lines:
-                header=header+": "+" ".join(title_lines)
-        output.append(header)
+        output.append(slide_heading(i+1," ".join(title_lines)))
         output.extend(block)
         if slide.has_notes_slide:#we add notes if they exist
             notes=slide.notes_slide.notes_text_frame
@@ -291,7 +262,7 @@ def shapes_in_order(shapes)->list[BaseShape]:#python-pptx skips shapes inside mc
     for element in tree.iterchildren():
         if element.tag in tree._shape_tags:
             found.append(shapes._shape_factory(element))
-        elif element.tag==MC_ALTERNATE and len(element):#we read only the first choice, the others repeat it
+        elif element.tag==MC+"AlternateContent" and len(element):#we read only the first choice, the others repeat it
             for inner in element[0].iterchildren():
                 if inner.tag in tree._shape_tags:
                     found.append(shapes._shape_factory(inner))
@@ -335,7 +306,7 @@ def format_shape(shape:BaseShape)->list[str]:
                     output.append(text)
     for alt in shape._element.xpath("./*/p:cNvPr/@descr"):
         if alt.strip():
-            output.append(f"[Image: {alt}]")
+            output.append(image_note(alt))
     return output
 
 def pptx_frame_text(frame)->str:

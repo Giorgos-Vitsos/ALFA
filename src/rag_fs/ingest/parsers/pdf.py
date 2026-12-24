@@ -1,9 +1,9 @@
 from pathlib import Path
 import pymupdf
 from .tables import format_rows
-from .pages import block_texts,count_edges,drop_repeated_edges,edge_key,fix_text_block,get_words,join_broken_pages
-from .ocr import fix_lookalikes,ocr_sample,run_ocr,word_counts
-from .text import WORD,count_chars,fix_suspicious_text,word_share
+from .pages import block_texts,drop_repeated,drop_repeated_edges,edge_key,fix_text_block,get_words,join_broken_pages
+from .ocr import fix_lookalikes,read_sampled,run_ocr,word_counts
+from .text import WORD,count_chars,fix_suspicious_text,heading,slide_heading,word_share
 from PIL import Image
 from rag_fs.config import OCRConfig
 
@@ -64,30 +64,22 @@ def ocr_pages(file,pages:list[list[tuple[str,list[list[str]]|None]]],ocr:OCRConf
     for index,page in enumerate(file.pages()):#we check for ocr inside the pdf page
         if needs_ocr(page,pages[index]):
             candidates.append(index)
-    scanned=[]#OCR parsed page indexes
-    samples,rest=ocr_sample(candidates)
-    for group in (samples,rest):
-        if group is rest and not scanned:#if no ocr images passed
-            break
-        for index in group:
-            page=file.load_page(index)
-            pix=page.get_pixmap(dpi=ocr.dpi)
-            image=Image.frombytes("RGB",(pix.width,pix.height),pix.samples)
-            text_ocr=run_ocr(image,ocr)
-            if text_ocr is None:
-                continue
-            page_chars=useful_chars(pages[index])
-            if 0<page_chars<CHAR_COUNT_OCR_FLAG and useful_chars([(text_ocr,None)])<=OCR_MORE*page_chars:#a short page keeps its own text
-                continue
-            if is_junk(pages[index]) and word_share(text_ocr)[1]<=page_words(pages[index])[1]:#the OCR must read more words
-                continue
-            new_blocks=[]
-            for block in text_ocr.split("\n\n"):
-                new_blocks.append((block,None))
-            pages[index]=new_blocks#we swap the block for the ocr one
-            scanned.append(index)
-    scanned.sort()
-    return scanned
+    found=read_sampled(candidates,lambda index: ocr_page(file.load_page(index),pages[index],ocr))
+    for index,text in found.items():
+        pages[index]=[(block,None) for block in text.split("\n\n")]#we swap the block for the ocr one
+    return sorted(found)#OCR parsed page indexes
+
+def ocr_page(page,blocks:list[tuple[str,list[list[str]]|None]],ocr:OCRConfig)->str|None:
+    pix=page.get_pixmap(dpi=ocr.dpi)
+    text=run_ocr(Image.frombytes("RGB",(pix.width,pix.height),pix.samples),ocr)
+    if text is None:
+        return None
+    page_chars=useful_chars(blocks)
+    if 0<page_chars<CHAR_COUNT_OCR_FLAG and useful_chars([(text,None)])<=OCR_MORE*page_chars:#a short page keeps its own text
+        return None
+    if is_junk(blocks) and word_share(text)[1]<=page_words(blocks)[1]:#the OCR must read more words
+        return None
+    return text
 
 def page_words(blocks:list[tuple[str,list[list[str]]|None]])->tuple[int,float]:
     parts=[]
@@ -160,10 +152,7 @@ def pages_text(pages:list[list[tuple[str,list[list[str]]|None]]],slides:bool,tit
     last_was_text=False
     for i,blocks in enumerate(pages):
         if slides:
-            header=f"# Slide {i+1}"
-            if i in titles:
-                header+=": "+titles[i]
-            output.append(header)
+            output.append(slide_heading(i+1,titles.get(i,"")))
             from_ocr.append(False)
             last_was_text=False
         for text,rows in blocks:
@@ -212,27 +201,11 @@ def is_slides(file)->bool:
     return False
 
 def drop_headers(pages:list[tuple[float,list[tuple[float,float,str,list[list[str]]|None]]]])->tuple[list[list[tuple[str,list[list[str]]|None]]],list[tuple[int,str]]]:
-    edges=[]
+    marked=[]
     for height,blocks in pages:
-        texts=[]
-        for top,bottom,text,rows in blocks:
-            if rows is None and on_edge(top,bottom,height):#table cant be header
-                texts.append(text)
-        edges.append(texts)
-    repeated,variants=count_edges(edges,len(pages))
-    output=[]
-    titles=[]
-    seen=set()
-    for page_index,(height,blocks) in enumerate(pages):#we pass again and remove the repeating ones
-        kept_texts=[]
-        for top,bottom,text,rows in blocks:
-            if rows is not None or not on_edge(top,bottom,height) or not edge_key(text) in repeated:#we alway keep tables and not headers
-                kept_texts.append((text,rows))
-            elif len(variants[edge_key(text)])==1 and edge_key(text) not in seen:
-                seen.add(edge_key(text))
-                titles.append((page_index,text))
-        output.append(kept_texts)
-    return output,titles
+        marked.append([(text,(text,rows),rows is None and on_edge(top,bottom,height)) for top,bottom,text,rows in blocks])#table cant be header
+    edges=[[text for text,_,edge in blocks if edge] for blocks in marked]
+    return drop_repeated(marked,edges)
 
 def on_edge(top: float,bottom: float,height: float)->bool:
     return bottom<EDGE*height or top>(1-EDGE)*height
@@ -334,16 +307,16 @@ def add_headings(pages:list[list[tuple[str,list[list[str]]|None]]],bookmarks:lis
                     del blocks[index]
             titles[page_index]=title
         elif found is None:
-            heading=("#"*min(level,6)+" "+title,None)#6 is the max depth
+            block=(heading(level,title),None)
             if found_before[page_index]:#if we already have a heading
-                blocks.append(heading)
+                blocks.append(block)
             else:
-                blocks.insert(on_top[page_index],heading)
+                blocks.insert(on_top[page_index],block)
                 on_top[page_index]+=1
         else:
             index,written,rest=found
             found_before[page_index]=True
-            blocks[index]=("#"*min(level,6)+" "+written,None)
+            blocks[index]=(heading(level,written),None)
             if rest:
                 blocks.insert(index+1,(rest,None))
     return titles

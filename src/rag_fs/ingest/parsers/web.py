@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from bs4.element import NavigableString, Tag
 from .markdown import markdown_text
 from .tables import fill_merged,format_rows
-from .text import clean_lines,read_text,with_address
+from .text import clean_lines,heading,image_note,read_text,with_address
 
 HTML_SKIP={"head","script","style","noscript","template","svg"}
 HTML_INLINE={"a","abbr","b","bdi","bdo","br","cite","code","data","del","dfn","em","font","i","img","ins","kbd","label",
@@ -40,7 +40,7 @@ def html_blocks(node)->list[str]:
             blocks.extend(images)
             images.clear()#stops double images
             if text:
-                blocks.append("#"*HEADINGS[child.name]+" "+text)
+                blocks.append(heading(HEADINGS[child.name],text))
         elif child.name=="table":
             rows,header_rows=html_table(child)
             text=format_rows(rows,header_rows)
@@ -75,7 +75,7 @@ def html_inline(node,images:list[str])->str:
     if node.name=="img":
         alt=str(node.get("alt") or "").strip()
         if alt:
-            images.append(f"[Image: {alt}]")
+            images.append(image_note(alt))
         return ""
     text=inline_text(node,images)
     if node.name=="a":
@@ -131,68 +131,6 @@ def span(cell:Tag,name:str)->int:
         return 1
     return max(1,min(value,MAX_SPAN))#at least 1
 
-def read_xml(path:Path)->str:
-    lines=[]
-    xml_lines(ET.parse(path).getroot(),lines)
-    return "\n".join(lines)
-
-def xml_lines(node:ET.Element,lines:list[str])->None:
-    own_text=(node.text or "").strip() or any((child.tail or "").strip() for child in node)#it has text or it has text inside of it
-    if own_text:
-        lines.append(" ".join("".join(node.itertext()).split()))
-        return
-    for child in node:#its a wrapper
-        xml_lines(child,lines)
-
-def read_notebook(path:Path)->str:
-    notebook=json.loads(read_text(path))
-    if not isinstance(notebook,dict) or not isinstance(notebook.get("cells"),list):
-        raise ValueError(f"{path} is not a notebook")
-    blocks=[]
-    for cell in notebook["cells"]:
-        blocks.extend(cell_blocks(cell))
-    return "\n\n".join(blocks)
-
-def cell_blocks(cell:dict)->list[str]:
-    source=joined(cell.get("source"))
-    kind=cell.get("cell_type")#type of notebook cell
-    if kind=="markdown":
-        text=markdown_text(source)
-    elif kind=="code":
-        text=source.strip("\n")#code keeps its spaces
-        if text.strip():
-            text="```\n"+text+"\n```"
-    else:
-        text=source.strip()
-    blocks=[]
-    if text.strip():
-        blocks.append(text)
-    for output in cell.get("outputs") or []:#output of a runned cell
-        text=output_text(output)
-        if text.strip():
-            blocks.append(text)
-    return blocks
-
-def output_text(output:dict)->str:
-    kind=output.get("output_type")
-    if kind=="stream":
-        if output.get("name")!="stdout":#stderr has warnings
-            return ""
-        return joined(output.get("text")).strip("\n")
-    if kind not in ("execute_result","display_data"):#errors
-        return ""
-    data=output.get("data") or {}
-    if any(key.startswith("image/") for key in data):
-        return ""
-    if "text/html" in data:
-        return html_text(joined(data["text/html"]))
-    return joined(data.get("text/plain")).strip("\n")
-
-def joined(value)->str:#notebooks text can be multiple lines as list
-    if isinstance(value,list):
-        return "".join(str(line) for line in value)
-    return str(value or "")
-
 def read_epub(path:Path)->str:
     with zipfile.ZipFile(path) as book:
         names=set(book.namelist())#all of files of the zip
@@ -245,3 +183,65 @@ def locked_files(book:zipfile.ZipFile,names:set[str])->set[str]:
             if uri:
                 locked.add(posixpath.normpath(unquote(uri)))
     return locked
+
+def read_notebook(path:Path)->str:
+    notebook=json.loads(read_text(path))
+    if not isinstance(notebook,dict) or not isinstance(notebook.get("cells"),list):
+        raise ValueError(f"{path} is not a notebook")
+    blocks=[]
+    for cell in notebook["cells"]:
+        blocks.extend(cell_blocks(cell))
+    return "\n\n".join(blocks)
+
+def cell_blocks(cell:dict)->list[str]:
+    source=joined(cell.get("source"))
+    kind=cell.get("cell_type")#type of notebook cell
+    if kind=="markdown":
+        text=markdown_text(source)
+    elif kind=="code":
+        text=source.strip("\n")#code keeps its spaces
+        if text.strip():
+            text="```\n"+text+"\n```"
+    else:
+        text=source.strip()
+    blocks=[]
+    if text.strip():
+        blocks.append(text)
+    for output in cell.get("outputs") or []:#output of a runned cell
+        text=output_text(output)
+        if text.strip():
+            blocks.append(text)
+    return blocks
+
+def output_text(output:dict)->str:
+    kind=output.get("output_type")
+    if kind=="stream":
+        if output.get("name")!="stdout":#stderr has warnings
+            return ""
+        return joined(output.get("text")).strip("\n")
+    if kind not in ("execute_result","display_data"):#errors
+        return ""
+    data=output.get("data") or {}
+    if any(key.startswith("image/") for key in data):
+        return ""
+    if "text/html" in data:
+        return html_text(joined(data["text/html"]))
+    return joined(data.get("text/plain")).strip("\n")
+
+def joined(value)->str:#notebooks text can be multiple lines as list
+    if isinstance(value,list):
+        return "".join(str(line) for line in value)
+    return str(value or "")
+
+def read_xml(path:Path)->str:
+    lines=[]
+    xml_lines(ET.parse(path).getroot(),lines)
+    return "\n".join(lines)
+
+def xml_lines(node:ET.Element,lines:list[str])->None:
+    own_text=(node.text or "").strip() or any((child.tail or "").strip() for child in node)#it has text or it has text inside of it
+    if own_text:
+        lines.append(" ".join("".join(node.itertext()).split()))
+        return
+    for child in node:#its a wrapper
+        xml_lines(child,lines)

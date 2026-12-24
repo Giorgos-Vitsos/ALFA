@@ -1,14 +1,15 @@
-# cutting a document into chunks: sections, windows of words, plain text, and the naive strategy
+# cutting a document into chunks: its sections, every type of file, and the naive strategy
 import re
 from pathlib import Path, PureWindowsPath
 
 import pytest
 
 from helpers.cases import cases
-from helpers.chunks import FUNCTIONS, TABLE, chunks_of, document
+from helpers.chunks import chunks_of, document, FENCE, FUNCTIONS, LONG, MIXED, numbered, TABLE
 from rag_fs.config import ChunkingConfig
-from rag_fs.ingest import chunker
-from rag_fs.ingest.chunker import chunk_doc, length_stats, make_chunk, split_code, split_sections, split_windows
+from rag_fs.ingest import chunker, code_splitter
+from rag_fs.ingest.chunker import chunk_doc, length_stats, make_chunk, split_sections
+from rag_fs.ingest.splitters import split_windows
 from rag_fs.models import Chunk
 
 
@@ -17,7 +18,6 @@ def sections(text):
 
 
 CHAPTER = "# Κεφάλαιο 2\nκ\n## 2.1 Εισαγωγή\nε\n## 2.2 Μέθοδος\nμ"
-FENCE = "```"
 
 # (text, [(text of the section, its titles)])
 SECTION_CASES = {
@@ -74,10 +74,6 @@ def test_split_sections(text, expected):
     assert sections(text) == expected
 
 
-LONG = ("Εισαγωγικό κείμενο.\n\n# Κεφάλαιο 1\n\nΠρώτη παράγραφος.\n\n## 1.1\n\n" + "λέξη " * 300
-        + f"\n\n{FENCE}\n# σχόλιο\n{FENCE}\n\n#: 1; Όνομα: Μαρία\n\n### 1.1.1\n\nτέλος  \n\n\n# Κεφάλαιο 2\n")
-
-
 # for every text: the sections are in order, do not overlap, have no spaces at their edges,
 # and together cover every character that is not a space
 @pytest.mark.parametrize("text", [LONG] + [text for text, _ in SECTION_CASES.values()])
@@ -91,97 +87,6 @@ def test_split_sections_covers_the_text(text):
         covered[start:end] = [True] * (end - start)
         last_end = end
     assert all(covered[i] for i, char in enumerate(text) if not char.isspace())
-
-
-# windows of words inside a section (D103: the size is counted in words)
-
-
-def windows(text, words, overlap, start=0, end=None):
-    if end is None:
-        end = len(text)
-    return [text[s:e] for s, e in split_windows(text, start, end, words, overlap)]
-
-
-def numbered(count):
-    return " ".join(f"w{i}" for i in range(count))
-
-
-# (text, words, overlap, [text of each window])
-WINDOW_CASES = {
-    "empty text has no windows": ("", 5, 0.2, []),
-    "only spaces has no windows": (" \n\t ", 5, 0.2, []),
-    "fewer words than the size is one window": ("  α β γ\n", 5, 0.2, ["α β γ"]),
-    "exactly the size is one window": ("α β γ δ ε", 5, 0.2, ["α β γ δ ε"]),
-    "one word more makes a small last window": ("α β γ δ ε ζ", 5, 0.2, ["α β γ δ ε", "ε ζ"]),
-    "no overlap": (numbered(10), 5, 0, ["w0 w1 w2 w3 w4", "w5 w6 w7 w8 w9"]),
-    "half overlap": (numbered(8), 4, 0.5, ["w0 w1 w2 w3", "w2 w3 w4 w5", "w4 w5 w6 w7"]),
-    "the last window has what is left": (numbered(9), 4, 0.5, ["w0 w1 w2 w3", "w2 w3 w4 w5", "w4 w5 w6 w7", "w6 w7 w8"]),
-    "overlap below half a word is none": ("α β γ", 2, 0.2, ["α β", "γ"]),
-    "window of one word": ("α β γ", 1, 0, ["α", "β", "γ"]),
-    "spaces and new lines inside a window are kept": ("α  β\n\nγ\tδ", 2, 0, ["α  β", "γ\tδ"]),
-    "punctuation belongs to its word": ("Γεια, σου! Τι κάνεις;", 2, 0, ["Γεια, σου!", "Τι κάνεις;"]),
-    "no-break space separates words": ("α\xa0β γ", 2, 0, ["α\xa0β", "γ"]),
-    "form feed separates words": ("α\x0cβ γ", 2, 0, ["α\x0cβ", "γ"]),
-}
-
-
-@cases("text, words, overlap, expected", WINDOW_CASES)
-def test_split_windows(text, words, overlap, expected):
-    assert windows(text, words, overlap) == expected
-
-
-# offsets are positions in the whole text, not in the section
-def test_split_windows_inside_a_range():
-    text = "πριν α β γ δ μετά"
-    start, end = text.index("α"), text.index(" μετά")
-    assert windows(text, 3, 0, start, end) == ["α β γ", "δ"]
-
-
-# 0.29 * 100 is 28.999... in floats: cutting the decimals would give 28
-def test_split_windows_overlap_is_rounded():
-    first, second = windows(numbered(200), 100, 0.29)[:2]
-    assert len(set(first.split()) & set(second.split())) == 29
-
-
-# settings that would give no window, gaps between windows, or a loop that never ends
-@pytest.mark.parametrize("words, overlap", [(0, 0.2), (-5, 0.2), (5, -0.2), (5, 1), (5, 1.5), (5, 0.95)],
-                         ids=["size 0", "negative size", "negative overlap", "overlap 1", "overlap above 1",
-                              "overlap that rounds to the whole window"])
-def test_split_windows_rejects_bad_settings(words, overlap):
-    with pytest.raises(ValueError):
-        windows("α β γ", words, overlap)
-
-
-MIXED = " ".join(f"λέξη{i}," + ("\n\n" if i % 37 == 0 else "") for i in range(1000))
-
-
-# for every text and setting: the windows are in order, start and end on a word, have the size
-# (only the last may be smaller), share the overlap with the next one, and together hold every word
-@pytest.mark.parametrize("text", [LONG, MIXED, numbered(401)], ids=["long", "mixed", "401 words"])
-@pytest.mark.parametrize("words, overlap", [(400, 0.2), (5, 0.2), (3, 0.5), (1, 0), (7, 0)])
-def test_split_windows_covers_the_words(text, words, overlap):
-    found = split_windows(text, 0, len(text), words, overlap)
-    shared = round(words * overlap)
-    for i, (start, end) in enumerate(found):
-        piece = text[start:end]
-        assert piece == piece.strip() and piece
-        assert start == 0 or text[start - 1].isspace()
-        assert end == len(text) or text[end].isspace()
-        count = len(piece.split())
-        if i < len(found) - 1:
-            assert count == words
-        else:
-            assert count <= words
-        if i > 0:
-            last_start, last_end = found[i - 1]
-            assert last_start < start and last_end < end
-            if start < last_end:
-                assert len(text[start:last_end].split()) == shared
-            else:
-                assert shared == 0
-                assert text[last_end:start].split() == []  # no word is left between two windows
-    assert found[0][0] == len(text) - len(text.lstrip())  # starts at the first word
-    assert found[-1][1] == len(text.rstrip())  # ends at the last word
 
 
 # (text, title, index_text of the chunk text[5:12])
@@ -265,7 +170,7 @@ def test_chunk_doc_points_to_the_text(text):
             assert found[i - 1].char_start < c.char_start
 
 
-# --- the naive strategy (fixed word windows for every type, for the ablation) and the chunk length table (D113) ---
+# --- the naive strategy (fixed word windows for every type, for the ablation, D113) ---
 
 def naive_chunks(text, path="notes/os.md", content_type="prose", words=400, overlap=0.2):
     return chunk_doc(document(text, path=path, content_type=content_type),
@@ -316,7 +221,7 @@ def test_chunk_doc_naive_without_text(text):
 def test_chunk_doc_naive_does_not_parse_code(monkeypatch):
     def no_parser(language):
         raise AssertionError("the naive strategy must not parse code")
-    monkeypatch.setattr(chunker, "code_parser", no_parser)
+    monkeypatch.setattr(code_splitter, "code_parser", no_parser)
     monkeypatch.setattr(chunker, "use_grammars", no_parser)
     text = "def f():\n    return 1"
     assert [c.text for c in naive_chunks(text, path="src/app.py", content_type="code")] == [text]
@@ -336,63 +241,6 @@ def test_chunk_doc_naive_points_to_the_text(text, content_type):
         assert c.text == c.text.strip() and c.text
         assert c.index_text == f"File: a/b.txt\n\n{c.text}"
     assert [c.char_start for c in found] == sorted({c.char_start for c in found})  # in order, no two the same
-
-
-def chunks_with(*texts):
-    return [make_chunk(document(text), 0, len(text), "", "content_aware") for text in texts]
-
-
-def of_words(*counts):
-    return chunks_with(*(" ".join(["w"] * n) for n in counts))  # n words are 2n - 1 characters
-
-
-# the example of the explanation: mean 319, median 385 (between the 5th and the 6th), p90 400
-def test_length_stats():
-    stats = length_stats(of_words(50, 120, 300, 350, 380, 390, 400, 400, 400, 400))
-    assert stats == {"chunks": 10, "empty": 0,
-                     "chars": {"mean": 637, "median": 769, "p90": 799},
-                     "words": {"mean": 319, "median": 385, "p90": 400}}
-
-
-# p90 is the length of a real chunk: the smallest one with at least 90% of the chunks at or below it
-@pytest.mark.parametrize("counts, p90", [
-    ([5], 5),
-    (range(1, 11), 9),
-    (range(1, 12), 10),
-    (range(1, 21), 18),
-    (range(1, 26), 23),
-    (range(1, 31), 27),
-    ([3, 1, 2], 3),
-    ([400] * 9 + [1], 400),
-], ids=["one chunk", "10 chunks", "11 chunks: 9.9 goes up", "20 chunks", "25 chunks: 22.5 goes up",
-        "30 chunks: a real chunk, not between two", "not in order", "small last"])
-def test_length_stats_p90(counts, p90):
-    assert length_stats(of_words(*counts))["words"]["p90"] == p90
-
-
-# the median of an odd count is the middle chunk; the mean is not rounded
-def test_length_stats_median_and_mean():
-    words = length_stats(of_words(1, 10, 2))["words"]
-    assert words["median"] == 2
-    assert words["mean"] == pytest.approx(13 / 3)
-    assert length_stats(of_words(1, 2))["words"]["median"] == pytest.approx(1.5)
-
-
-# chunks of documents without text are counted, but they do not pull the lengths down
-def test_length_stats_without_text():
-    found = of_words(10, 20) + chunks_with("")
-    assert length_stats(found) == {"chunks": 3, "empty": 1,
-                                   "chars": {"mean": 29, "median": 29, "p90": 39},
-                                   "words": {"mean": 15, "median": 15, "p90": 20}}
-    zero = {"mean": 0, "median": 0, "p90": 0}
-    assert length_stats(chunks_with("", "")) == {"chunks": 2, "empty": 2, "chars": zero, "words": zero}
-    assert length_stats([]) == {"chunks": 0, "empty": 0, "chars": zero, "words": zero}
-
-
-# words are counted as everywhere in the chunker: anything between spaces, tabs or new lines
-def test_length_stats_counts_words_and_characters():
-    stats = length_stats(chunks_with("α\tβ\n\nγ,δ  ε"))
-    assert (stats["words"]["mean"], stats["chars"]["mean"]) == (4, 11)
 
 
 # fixes after the spot check of the corpus (L51-L54, D114)
@@ -486,46 +334,152 @@ def test_chunk_doc_plain_text_keeps_every_word(text, words):
     assert [c.char_start for c in found] == sorted({c.char_start for c in found})
 
 
-# L52: names inside wrappers (#ifndef, #ifdef, extern "C", templates, export), each name once,
-# and export macros are not taken for the name; (text, language, words, [titles])
-TITLE_CASES = {
-    "an include guard": (
-        "#ifndef A_H\n#define A_H\nint f(void) { return 1; }\nint g(void) { return 2; }\n#endif", "c", 400, ["f, g"]),
-    "#ifdef and #else": ("#ifdef X\nint f(void) { return 1; }\n#else\nint g(void) { return 2; }\n#endif", "c", 400, ["f, g"]),
-    "extern C": ('extern "C" {\nint f(void) { return 1; }\n}', "cpp", 400, ["f"]),
-    "a template": ("template<typename T> T biggest(T a, T b) { return a; }", "cpp", 400, ["biggest"]),
-    "export in typescript": ("export function f() { return 1 }\nexport class A { m() { return 2 } }", "typescript", 400, ["f, A"]),
-    "an arrow function in a const": ("const f = () => { return 1 }\nconst x = 2", "javascript", 400, ["f"]),
-    "the same name once": ("void a() {}\nvoid a(int x) {}", "cpp", 400, ["a"]),
-    "an export macro is not the name": (
-        "class FL_EXPORT Fl_Browser : public Fl_Browser_ {\npublic:\n  int x() { return 1; }\n};", "cpp", 400, ["Fl_Browser"]),
-    "an api macro in a struct": ("struct GTEST_API_ Info {\n  int x;\n};", "cpp", 400, ["Info"]),
-    "a struct named in capitals is a name": ("struct POINT {\n  int x;\n};", "c", 400, ["POINT"]),
-    "a python main block": ("def f():\n    return 1\n\nif __name__ == '__main__':\n    f()", "python", 400, ["f"]),
-}
+# ---------- tables ----------
+
+def table_chunks(text, rows=20, words=400, path="data/grades.csv"):
+    doc = document(text, path=path, content_type="tabular")
+    return chunk_doc(doc, ChunkingConfig(narrative_words=words, tabular_rows=rows))
 
 
-@cases("text, language, words, expected", TITLE_CASES)
-def test_split_code_titles(text, language, words, expected):
-    found = split_code(text, language, words)
-    assert [title for _, _, title in found] == expected
-    assert [text[s:e] for s, e, _ in found] == [text]  # the text itself never changes
+SHEETS = ("# Sheet: Έξοδα\n" + "\n".join(f"Μήνας: {m}; Ποσό: {m * 10}" for m in range(1, 25))
+          + "\n\n# Sheet: Έσοδα\nΜήνας: 1; Ποσό: 900")
 
 
-# a big class inside an include guard is opened, and its methods keep the path of names
-def test_split_code_big_class_inside_a_guard():
-    text = ("#ifndef A_H\n#define A_H\nclass A {\npublic:\n  int x() {\n    return 1;\n  }\n"
-            "  int y() {\n    return 2;\n  }\n};\n#endif")
-    titles = [title for _, _, title in split_code(text, "cpp", 8)]
-    assert "A > x" in titles and "A > y" in titles
+# a tabular document goes to row groups, one sheet never shares a chunk with another
+def test_chunk_doc_cuts_tables_into_rows():
+    found = table_chunks(SHEETS, path="data/budget.xlsx")
+    assert [(c.text.count("\n") + 1, c.text.split("\n")[0], c.index_text.split("\n")[1]) for c in found] == [
+        (20, "# Sheet: Έξοδα", "Section: Sheet: Έξοδα"),
+        (5, "Μήνας: 20; Ποσό: 200", "Section: Sheet: Έξοδα"),
+        (2, "# Sheet: Έσοδα", "Section: Sheet: Έσοδα")]
+    assert all(c.content_type == "tabular" and c.chunk_strategy == "content_aware" for c in found)
 
 
-# a macro in front of a big class: the class is still opened and nothing is lost
-def test_split_code_macro_keeps_every_word():
-    text = "class FL_EXPORT Big : public Base {\n" + "".join(f"  int m{i}() {{ return {i}; }}\n" for i in range(30)) + "};"
-    found = split_code(text, "cpp", 40)
-    assert len(found) > 1 and all(t.startswith("Big") for _, _, t in found)
-    covered = [False] * len(text)
-    for s, e, _ in found:
-        covered[s:e] = [True] * (e - s)
-    assert all(covered[m.start()] for m in re.finditer(r"\S+", text))
+# the limits come from the config: tabular_rows and narrative_words
+def test_chunk_doc_uses_the_row_settings():
+    csv = "\n".join(f"a: {i}; b: {i}" for i in range(10))
+    assert [c.text.count("\n") + 1 for c in table_chunks(csv, rows=4)] == [4, 4, 2]
+    assert [c.text.count("\n") + 1 for c in table_chunks(csv, words=8)] == [2, 2, 2, 2, 2]
+
+
+# a csv has no sheet heading, so its chunks have no section line, and rows are not cut into windows
+def test_chunk_doc_csv_without_heading():
+    csv = "\n".join(f"Όνομα: φοιτητής{i}; Βαθμός: {i}" for i in range(3))
+    assert [c.index_text for c in table_chunks(csv, words=8)] == [
+        "File: data/grades.csv\n\nΌνομα: φοιτητής0; Βαθμός: 0\nΌνομα: φοιτητής1; Βαθμός: 1",
+        "File: data/grades.csv\n\nΌνομα: φοιτητής2; Βαθμός: 2"]
+
+
+# prose is still cut into word windows with overlap (already true, so not xfail)
+def test_chunk_doc_prose_is_not_cut_into_rows():
+    text = "\n".join(f"γραμμή {i}" for i in range(30))
+    assert len(chunks_of(document(text))) == 1
+
+
+# a csv has no headings either: a row that starts with "# " stays a row
+def test_chunk_doc_csv_has_no_headings():
+    found = table_chunks("# Σημείωση\nΌνομα: α\nΌνομα: β", rows=2)
+    assert [c.text for c in found] == ["# Σημείωση\nΌνομα: α", "Όνομα: β"]
+    assert all("Section:" not in c.index_text for c in found)
+
+
+# ---------- code ----------
+
+def code_chunks(text, path, words=400):
+    return chunk_doc(document(text, path=path, content_type="code"), ChunkingConfig(narrative_words=words))
+
+
+# a code file gets the names of its functions in the section, and is never cut at "headings"
+def test_chunk_doc_code_with_a_grammar():
+    text = "# Τίτλος που δεν είναι επικεφαλίδα\nimport os\n\ndef f():\n    return 1\n\ndef g():\n    return 2"
+    assert [c.index_text for c in code_chunks(text, "src/app.py")] == [f"File: src/app.py\nSection: f, g\n\n{text}"]
+
+
+# the word limit of code comes from the config
+def test_chunk_doc_code_uses_the_config():
+    text = "def f():\n    a = 1\n    b = 2\n\ndef g():\n    c = 3"
+    assert [c.index_text.split("\n")[1] for c in code_chunks(text, "src/app.py", words=10)] == ["Section: f", "Section: g"]
+
+
+# .h files are read as C++: the class gets its name
+def test_chunk_doc_header_file_is_cpp():
+    text = "class Reader {\npublic:\n    int read() { return 1; }\n};"
+    assert [c.index_text.split("\n")[1] for c in code_chunks(text, "include/reader.h")] == ["Section: Reader"]
+
+
+# code without a grammar goes to blocks between empty lines, without a section
+def test_chunk_doc_code_without_a_grammar():
+    text = "# a\nx 1\n\n# b\ny 2"
+    assert [(c.text, c.index_text) for c in code_chunks(text, "data/run.alpha", words=4)] == [
+        ("# a\nx 1", "File: data/run.alpha\n\n# a\nx 1"), ("# b\ny 2", "File: data/run.alpha\n\n# b\ny 2")]
+
+
+# a grammar that cannot be loaded is like no grammar: the file still gets chunks
+def test_chunk_doc_code_when_the_grammar_fails(monkeypatch):
+    monkeypatch.setattr(code_splitter, "code_parser", lambda language: None)
+    text = "def f():\n    return 1"
+    assert [c.index_text for c in code_chunks(text, "src/app.py")] == [f"File: src/app.py\n\n{text}"]
+
+
+# the grammars folder is part of the chunking config
+def test_chunking_config_has_the_grammars_folder():
+    assert ChunkingConfig().grammars == "data/grammars"
+
+
+# --- the table of the chunk lengths that alfa chunk prints (D113) ---
+
+def chunks_with(*texts):
+    return [make_chunk(document(text), 0, len(text), "", "content_aware") for text in texts]
+
+
+def of_words(*counts):
+    return chunks_with(*(" ".join(["w"] * n) for n in counts))  # n words are 2n - 1 characters
+
+
+# the example of the explanation: mean 319, median 385 (between the 5th and the 6th), p90 400
+def test_length_stats():
+    stats = length_stats(of_words(50, 120, 300, 350, 380, 390, 400, 400, 400, 400))
+    assert stats == {"chunks": 10, "empty": 0,
+                     "chars": {"mean": 637, "median": 769, "p90": 799},
+                     "words": {"mean": 319, "median": 385, "p90": 400}}
+
+
+# p90 is the length of a real chunk: the smallest one with at least 90% of the chunks at or below it
+@pytest.mark.parametrize("counts, p90", [
+    ([5], 5),
+    (range(1, 11), 9),
+    (range(1, 12), 10),
+    (range(1, 21), 18),
+    (range(1, 26), 23),
+    (range(1, 31), 27),
+    ([3, 1, 2], 3),
+    ([400] * 9 + [1], 400),
+], ids=["one chunk", "10 chunks", "11 chunks: 9.9 goes up", "20 chunks", "25 chunks: 22.5 goes up",
+        "30 chunks: a real chunk, not between two", "not in order", "small last"])
+def test_length_stats_p90(counts, p90):
+    assert length_stats(of_words(*counts))["words"]["p90"] == p90
+
+
+# the median of an odd count is the middle chunk; the mean is not rounded
+def test_length_stats_median_and_mean():
+    words = length_stats(of_words(1, 10, 2))["words"]
+    assert words["median"] == 2
+    assert words["mean"] == pytest.approx(13 / 3)
+    assert length_stats(of_words(1, 2))["words"]["median"] == pytest.approx(1.5)
+
+
+# chunks of documents without text are counted, but they do not pull the lengths down
+def test_length_stats_without_text():
+    found = of_words(10, 20) + chunks_with("")
+    assert length_stats(found) == {"chunks": 3, "empty": 1,
+                                   "chars": {"mean": 29, "median": 29, "p90": 39},
+                                   "words": {"mean": 15, "median": 15, "p90": 20}}
+    zero = {"mean": 0, "median": 0, "p90": 0}
+    assert length_stats(chunks_with("", "")) == {"chunks": 2, "empty": 2, "chars": zero, "words": zero}
+    assert length_stats([]) == {"chunks": 0, "empty": 0, "chars": zero, "words": zero}
+
+
+# words are counted as everywhere in the chunker: anything between spaces, tabs or new lines
+def test_length_stats_counts_words_and_characters():
+    stats = length_stats(chunks_with("α\tβ\n\nγ,δ  ε"))
+    assert (stats["words"]["mean"], stats["chars"]["mean"]) == (4, 11)

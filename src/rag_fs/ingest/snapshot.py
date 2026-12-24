@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from rag_fs.ingest.file_scanner import ScannedFile
+from rag_fs.models import UserError
 
 VERSION = 1
 KEYS = ("version", "count", "digest", "files")
@@ -14,7 +15,7 @@ def snapshot_digest(entries: list[dict]) -> str:
 
 def build_snapshot(files: list[ScannedFile]) -> dict:
     if not files:
-        raise ValueError("no files to freeze, check the corpus roots")
+        raise UserError("no files to freeze, check the corpus roots")
     entries = []
     for f in files:
         entries.append({"root_id": f.root_id, "path": f.rel_path.as_posix(), "size": f.size, "sha256": f.sha256})
@@ -30,7 +31,7 @@ def build_snapshot(files: list[ScannedFile]) -> dict:
 def write_snapshot(snapshot: dict, path: str | Path, force: bool = False) -> None:
     path = Path(path)
     if path.exists() and not force:
-        raise FileExistsError(f"{path} already exists, the corpus is already frozen (use force to replace it)")
+        raise UserError(f"{path} exists, the corpus is already frozen; use --force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as out:
         json.dump(snapshot, out, ensure_ascii=False, indent=1)
@@ -42,14 +43,14 @@ def read_snapshot(path: str | Path) -> dict:
         with open(path, encoding="utf-8") as f:
             snapshot = json.load(f)
     except json.JSONDecodeError as e:
-        raise ValueError(f"{path} is not a valid snapshot: {e}") from e
+        raise UserError(f"{path} is not a valid snapshot: {e}") from e
     if not isinstance(snapshot, dict):
-        raise ValueError(f"{path} is not a valid snapshot")
+        raise UserError(f"{path} is not a valid snapshot")
     missing = [k for k in KEYS if k not in snapshot]
     if missing:
-        raise ValueError(f"{path} is missing {', '.join(missing)}")
+        raise UserError(f"{path} is missing {', '.join(missing)}")
     if snapshot_digest(snapshot["files"]) != snapshot["digest"]:
-        raise ValueError(f"{path} was changed: its files do not match its digest")
+        raise UserError(f"{path} was changed: its files do not match its digest")
     return snapshot
 
 

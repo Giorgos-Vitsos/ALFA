@@ -6,11 +6,11 @@ import pytest
 from helpers.cli import cli, corpus_setup, run
 from helpers.files import CODE, NOTES, write, zip_bytes
 from helpers.parsing import read_all
-from rag_fs.cli import show_progress
 from rag_fs.config import CorpusConfig
 from rag_fs.ingest import file_scanner
 from rag_fs.ingest.cache import get_cached, open_cache
 from rag_fs.ingest.file_scanner import scan
+from rag_fs.logs import progress
 from rag_fs.models import Document, load_jsonl
 
 CORPUS = {
@@ -191,6 +191,7 @@ def test_progress_line_is_cleared(tmp_path, fork, capsys):
 
 # inside an archive the line says which one
 def test_progress_line_names_the_archive(capsys):
-    show_progress(3, 40, "notes/old.zip")
-    show_progress(5, 9, "")
+    show = progress("read", "files")
+    show(3, 40, "notes/old.zip")
+    show(5, 9, "")
     assert capsys.readouterr().err == "\r\x1b[Kread 3/40 files in notes/old.zip\r\x1b[Kread 5/9 files"

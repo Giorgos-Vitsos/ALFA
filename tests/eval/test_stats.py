@@ -2,7 +2,6 @@
 
 A way is (mode, rerank), for example ("hybrid", 1).
 
-load_rows(path) -> list of dict               the csv, with numbers as numbers and an empty number as None
 differences(rows, metric, a, b, found_only=False) -> dict topic_id -> list of numbers
                                               metric of a minus metric of b, for every question
 mcnemar(diffs) -> p                           for yes/no metrics, diffs is a list of 1, 0, -1
@@ -12,53 +11,20 @@ interaction(first, second, seed) -> (mean, low, high)       mean of first minus 
 holm(ps) -> list of p, in the same order
 """
 import random
-from pathlib import Path
 
 import numpy as np
 import pytest
 from scipy import stats as scipy_stats
 
 from helpers.cases import cases
-from rag_fs.config import Config
-from rag_fs.eval.rows import result_row
-from rag_fs.eval.run import save_run
-from rag_fs.eval.stats import bootstrap, differences, holm, interaction, load_rows, mcnemar, wilcoxon_test
-from rag_fs.models import Hit, Query, RetrievalResult
+from rag_fs.eval.stats import bootstrap, differences, holm, interaction, mcnemar, wilcoxon_test
+
 
 BM25, HYBRID, RERANK = ("bm25", 0), ("hybrid", 0), ("hybrid", 1)
 
 
 def row(qid, way, rr=0.0, topic="t01", recall=1, **more):
     return {"qid": qid, "topic_id": topic, "mode": way[0], "rerank": way[1], "recall": recall, "rr": rr} | more
-
-
-# ---------- load_rows ----------
-
-@pytest.fixture
-def saved(tmp_path):
-    query = Query("q001", "t01", "prose", "dev", "?", [], "me", language="en")
-    def one(ids, timings):
-        hits = [Hit(id, Path("a"), 1.0) for id in ids]
-        return result_row(query, {"b"}, RetrievalResult("?", "bm25", hits, hits, timings), "naive")
-    rows = [one("ab", {"bm25": 1.5, "total": 2.0}), one("xy", {"bm25": 1.0, "rerank": 3.0, "total": 4.0})]
-    return rows, save_run(rows, Config(), tmp_path, "try", [])
-
-
-def test_the_rows_come_back_as_they_were(saved):
-    rows, path = saved
-    loaded = load_rows(path)
-    for before, after in zip(rows, loaded, strict=True):
-        assert list(after) == list(before)
-        # no key term: the csv cannot say if a text was None or empty
-        assert {k: v for k, v in after.items() if k != "key_term_loc"} == {k: v for k, v in before.items() if k != "key_term_loc"}
-        assert not after["key_term_loc"]
-
-
-def test_numbers_are_numbers_and_text_is_text(saved):
-    first, second = load_rows(saved[1])
-    assert first["rr"] + 1 == 1.5 and first["ms_total"] == 2.0
-    assert first["ms_rerank"] is None and second["final_rank"] is None
-    assert (first["mode"], first["rerank"]) == BM25 and first["qid"] == "q001"
 
 
 # ---------- differences ----------

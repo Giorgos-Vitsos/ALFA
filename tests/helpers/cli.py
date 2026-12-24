@@ -64,6 +64,7 @@ CHUNKS = [file_chunk("σχολή/πτυχιακή.docx#0-20", "Η πτυχιακ
           file_chunk("my notes.txt#0-30", "notes about the retriever", "my notes.txt"),
           file_chunk("empty.pdf#0-0", "", "empty.pdf")]
 MODELS = "models:\n  embedding: fake/model\n  device: cpu\n  batch_size: 3\n"
+MODELS2 = MODELS + "  reranker: fake/reranker\n"  # with a reranker
 SIGN = signature(profile_for("fake/model", PROMPTS))
 
 

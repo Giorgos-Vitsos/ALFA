@@ -1,0 +1,119 @@
+from statistics import mean
+from rag_fs.eval.compare import MIN_TOPICS,between,change,compare,means,pairs,split_by
+from rag_fs.eval.rows import HIT_K,K,METRICS,pair_name,way_name,way_of
+from rag_fs.eval.run import summary
+from rag_fs.models import TYPES
+
+def print_summary(rows:list[dict],pool_size:int)->None:
+    print_table("all",rows,pool_size)
+    for kind in TYPES:
+        part=[row for row in rows if row["evidence_type"]==kind]
+        if part:
+            print_table(kind,part,pool_size)
+
+def print_table(title:str,rows:list[dict],pool_size:int)->None:
+    count=len({row["qid"] for row in rows})
+    print()
+    print(f"{title}, {count} question{'' if count==1 else 's'}")
+    names=[f"recall@{pool_size}","hit@1",f"hit@{K}",f"mrr@{K}","mrr if found",f"ndcg@{K}","ms"]
+    print(f"{'':<16}"+"".join(f"{name:>14}" for name in names))
+    for line in summary(rows):
+        way=way_name(way_of(line)," + ")
+        numbers=[]
+        for key in ("recall","hit_1",HIT_K,"mrr","mrr_found","ndcg"):
+            numbers.append("-" if line[key] is None else f"{line[key]:.3f}")
+        numbers.append(f"{line['ms']:.1f}")
+        print(f"{way:<16}"+"".join(f"{number:>14}" for number in numbers))
+
+def show_number(number:float,metric:str,sign:bool=False)->str:
+    digits=1 if metric=="ms" else 3
+    number=round(number,digits)+0.0#+0 makes -0 go back to 0
+    return f"{number:+.{digits}f}" if sign else f"{number:.{digits}f}"
+
+def show_range(line:dict,metric:str,sign:bool=False)->str:
+    return f"({show_number(line['low'],metric,sign)} to {show_number(line['high'],metric,sign)})"
+
+def show_p(p:float)->str:
+    return "<0.001" if p<0.001 else f"{p:.3f}"
+
+def count(rows:list[dict],column:str)->int:
+    return len({row[column] for row in rows})
+
+def print_comparison(rows:list[dict],metric:str,column:str)->None:
+    whole={"all":rows}
+    parts=split_by(rows,column)
+    print(f"{metric}, {count(rows,'qid')} questions, {count(rows,'topic_id')} topics")
+    print("in brackets: the range where the number falls in 95% of the draws of other topics")
+    print_means(means(whole|parts,metric),metric)
+    small=[name for name,part in parts.items() if count(part,"topic_id")<MIN_TOPICS]
+    if small:
+        print(f"without {', '.join(small)}: fewer than {MIN_TOPICS} topics")
+    if not pairs(rows,metric):
+        print()
+        print("nothing to compare: the file needs two ways that differ only in the mode or only in the reranker")
+    else:
+        print_pairs("all the questions",compare(whole,metric),metric)
+        print_pairs("in each group",compare(parts,metric),metric)
+    print_between(between(parts,metric),metric)
+
+def print_means(lines:list[dict],metric:str)->None:
+    print()
+    if not lines:
+        print(f"no averages: fewer than {MIN_TOPICS} topics")
+        return
+    groups=list(dict.fromkeys(line["group"] for line in lines))
+    cells={(line["way"],line["group"]):line for line in lines}
+    print(f"{'average':<16}"+"".join(f"{group:>24}" for group in groups))
+    for way in dict.fromkeys(line["way"] for line in lines):
+        texts=[]
+        for group in groups:
+            line=cells.get((way,group))
+            texts.append("-" if line is None else f"{show_number(line['mean'],metric)} {show_range(line,metric)}")
+        print(f"{way_name(way):<16}"+"".join(f"{text:>24}" for text in texts))
+
+def print_pairs(title:str,lines:list[dict],metric:str)->None:
+    if not lines:
+        return
+    tested=METRICS[metric][1] is not None
+    print()
+    print(f"{'first minus second, '+title:<44}{'difference':>30}{'higher':>9}{'lower':>7}{'same':>6}"+(f"{'p':>9}{'p holm':>9}" if tested else ""))
+    for line in lines:
+        name=pair_name(line["a"],line["b"])
+        if line["group"]!="all":
+            name=f"{line['group']}: {name}"
+        same=line["questions"]-line["higher"]-line["lower"]
+        numbers=f"{show_number(line['mean'],metric,True)} {show_range(line,metric,True)}"
+        ps=f"{show_p(line['p']):>9}{show_p(line['p_holm']):>9}" if tested else ""
+        print(f"{name:<44}{numbers:>30}{line['higher']:>9}{line['lower']:>7}{same:>6}{ps}")
+
+def print_between(lines:list[dict],metric:str)->None:
+    if not lines:
+        return
+    print()
+    print(f"{'one group minus the other':<54}{'difference':>30}")
+    for line in lines:
+        name=f"{line['first']} - {line['second']}: {line['what']}"
+        print(f"{name:<54}{show_number(line['mean'],metric,True)+' '+show_range(line,metric,True):>30}")
+
+def by_setting(rows:list[dict])->dict[str,list[dict]]:
+    parts={}
+    for row in rows:
+        parts.setdefault(row["setting"],[]).append(row)
+    return parts
+
+def print_tuning(rows:list[dict])->None:
+    parts=by_setting(rows)
+    base=parts["yaml"]
+    ways=list(dict.fromkeys(way_of(row) for row in rows))
+    print(f"mrr@{K} on dev, {len({row['qid'] for row in rows})} questions")
+    print(f"{'setting':<22}{'chars':>7}"+"".join(f"{way_name(way):>15}" for way in ways)+f"{'average':>10}{'minus the yaml':>28}")
+    for name,part in parts.items():
+        line=f"{name:<22}{part[0]['chunk_chars']:>7}"
+        for way in ways:
+            line+=f"{mean(row['rr'] for row in part if (row['mode'],row['rerank'])==way):>15.3f}"
+        line+=f"{mean(row['rr'] for row in part):>10.3f}"
+        diff=change(part,base) if name!="yaml" else None
+        line+=f"{'-' if diff is None else show_number(diff['mean'],'mrr',True)+' '+show_range(diff,'mrr',True):>28}"
+        print(line)
+    print("chars: the average length of a chunk. Longer chunks hold an answer more easily, so they gain a little without a better search")
+    print("in brackets: the range where the difference falls in 95% of the draws of other topics. If it has 0 inside, keep the yaml")

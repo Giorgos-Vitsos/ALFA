@@ -1,5 +1,6 @@
 from pathlib import Path
 import numpy as np
+from rag_fs.index.keyword import ChunkRows
 from rag_fs.models import Chunk
 from rag_fs.index.store import save_labeled,load_labeled
 
@@ -13,10 +14,9 @@ def normalize(vectors)->np.ndarray:
     lengths[lengths==0]=1#if its 0 it becomes 1 for division
     return vectors/lengths
 
-class VectorIndex:
+class VectorIndex(ChunkRows):
     def __init__(self):
-        self.chunk_ids:list[str]=[]
-        self.file_paths:list[str]=[]
+        super().__init__()
         self.matrix=np.zeros((0,0),dtype=np.float32)#each row is the vector of a chunk
 
     @classmethod
@@ -30,39 +30,16 @@ class VectorIndex:
             raise ValueError("every chunk needs one vector")
         if not chunks:
             return
-        ids=[]
-        paths=[]
-        for chunk in chunks:
-            ids.append(chunk.chunk_id)
-            paths.append(str(chunk.file_path))
-        all_ids=self.chunk_ids+ids
-        if len(set(all_ids))!=len(all_ids):
-            raise ValueError("chunk ids must be unique")
+        ids,paths=self.with_new(chunks)
         new=normalize(vectors)
         if len(self)==0:
             self.matrix=new
         else:
             self.matrix=np.vstack([self.matrix,new])#we add them if already exist
-        self.chunk_ids=all_ids
-        self.file_paths=self.file_paths+paths
+        self.chunk_ids,self.file_paths=ids,paths
 
-    def remove(self,file_paths:list[Path])->int:
-        gone={str(path) for path in file_paths}
-        folders=tuple(path+"/" for path in gone)#no parent then we remove the rest
-        keep=[]
-        for row,path in enumerate(self.file_paths):
-            if path not in gone and not path.startswith(folders):
-                keep.append(row)
-        removed=len(self.chunk_ids)-len(keep)
-        if removed==0:
-            return 0
-        self.chunk_ids=[self.chunk_ids[row] for row in keep]
-        self.file_paths=[self.file_paths[row] for row in keep]
+    def keep_rows(self,keep:list[int])->None:
         self.matrix=self.matrix[keep]
-        return removed
-
-    def __len__(self)->int:
-        return len(self.chunk_ids)
 
     def search(self,vector,n:int=10)->list[tuple[str,float]]:
         n=min(n,len(self))

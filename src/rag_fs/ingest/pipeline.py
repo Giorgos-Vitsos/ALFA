@@ -1,22 +1,20 @@
-import multiprocessing
 import os
 import sqlite3
 import tempfile
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor,as_completed
+from concurrent.futures import as_completed
 from dataclasses import dataclass,field,replace
 from pathlib import Path
 from rag_fs.config import CorpusConfig, OCRConfig
 from rag_fs.ingest.archives import Budget,unpack
 from rag_fs.ingest.cache import get_cached,put_cached
-from rag_fs.ingest.file_scanner import ScannedFile, scan
+from rag_fs.ingest.file_scanner import ScannedFile,make_doc,scan
 from rag_fs.ingest.filetypes import MB,is_archive
-from rag_fs.ingest.parsers import OCR_PARSERS,make_doc,parse_file
+from rag_fs.ingest.parsers import OCR_PARSERS,parse_file
 from rag_fs.ingest.parsers.ocr import check_ocr
 from rag_fs.logs import show_warnings
 from rag_fs.models import Document
-
-START_METHOD="forkserver"
+from rag_fs.utils import worker_pool
 
 @dataclass
 class ReadState:
@@ -49,7 +47,7 @@ def read_files(files:list[ScannedFile],corpus:CorpusConfig,ocr:OCRConfig=OCRConf
 def read_archive(scanned:ScannedFile,state:ReadState,depth:int=1,budget:Budget|None=None)->list[Document]:
     corpus=state.corpus
     if depth>corpus.max_archive_depth:#too deep
-        return [make_doc(scanned.rel_path.suffix.lower(),"","binary","failed",scanned)]
+        return [make_doc(scanned,"","binary","failed")]
     if budget is None:
         budget=Budget(corpus.max_archive_size_mb*MB)
     docs=[]
@@ -72,7 +70,7 @@ def read_archive(scanned:ScannedFile,state:ReadState,depth:int=1,budget:Budget|N
             state.skip.add(file.sha256)
             docs.extend(read_one(file,state,parsed,depth+1,budget))
     if not whole:
-        docs.append(make_doc(scanned.rel_path.suffix.lower(),"","binary","failed",scanned))
+        docs.append(make_doc(scanned,"","binary","failed"))
     return docs
 
 def read_one(file:ScannedFile,state:ReadState,parsed:dict[tuple[str,str],Document],depth:int=1,budget:Budget|None=None)->list[Document]:
@@ -111,7 +109,7 @@ def parse_in_workers(files:list[ScannedFile],state:ReadState,where:str="")->dict
             continue
         todo[key]=file
     order=sorted(todo.items(),key=lambda item: item[0][1] in OCR_PARSERS)#ocr goes last
-    with ProcessPoolExecutor(max_workers=state.workers,mp_context=multiprocessing.get_context(START_METHOD),initializer=start_new_process) as pool:
+    with worker_pool(state.workers,start_new_process) as pool:
         futures={}
         for key,file in order:
             future=pool.submit(parse_file,file,state.ocr)
@@ -130,4 +128,4 @@ def start_new_process():
     show_warnings()#a new process starts without the logging of the main one
 
 def file_key(file:ScannedFile)->tuple[str,str]:
-    return (file.sha256,file.rel_path.suffix.lower())
+    return (file.sha256,file.ext)

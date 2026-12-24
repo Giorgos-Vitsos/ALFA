@@ -1,41 +1,24 @@
-from pathlib import Path
-import csv
 import numpy as np
 from scipy.stats import binomtest,wilcoxon
+from rag_fs.models import UserError
+from rag_fs.eval.rows import way_of
 
 ROUNDS=10000#number of lot
-
-def load_rows(path:Path):
-    out=[]
-    with open(path,encoding="utf-8",newline="") as f:
-        readings=csv.DictReader(f)
-        for line in readings:
-            row={}
-            for name,value in line.items():
-                if name in ["qid","topic_id","split","evidence_type","language","key_term_loc","chunk_strategy","mode"]:
-                    row[name]=value
-                else:
-                    if value=="":#empty never takes 0
-                        row[name]=None
-                    else:
-                        row[name]=float(value)
-            out.append(row)
-    return out
 
 def differences(rows,metric,a,b,found_only=False):
     first={}
     second={}
     for row in rows:
-        way=(row["mode"],row["rerank"])
+        way=way_of(row)
         if way==a:
             first[row["qid"]]=row
         if way==b:
             second[row["qid"]]=row
     if not first or not second:
-        raise ValueError(f"no results for {a} or {b}")
+        raise UserError(f"no results for {a} or {b}")
     alone=set(first)^set(second)#only in 1
     if alone:
-        raise ValueError(f"questions with only one of the two ways: {', '.join(sorted(alone))}")
+        raise UserError(f"questions with only one of the two ways: {', '.join(sorted(alone))}")
     by_topic={}
     for qid,row in first.items():
         other=second[qid]

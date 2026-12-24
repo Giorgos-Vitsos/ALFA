@@ -4,7 +4,7 @@ import types
 import pytest
 
 from helpers.cli import bm25_setup, run, setup
-from helpers.models import FakeSentenceTransformer
+from helpers.models import FakeCrossEncoder, FakeSentenceTransformer
 
 
 # the program finds the fake model where it looks for the real library
@@ -17,6 +17,13 @@ def fake(monkeypatch):
     library.SentenceTransformer = FakeSentenceTransformer  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "sentence_transformers", library)
     return FakeSentenceTransformer
+
+
+@pytest.fixture
+def cross(fake, monkeypatch):
+    FakeCrossEncoder.made, FakeCrossEncoder.calls, FakeCrossEncoder.missing = [], [], set()
+    monkeypatch.setattr(sys.modules["sentence_transformers"], "CrossEncoder", FakeCrossEncoder, raising=False)
+    return FakeCrossEncoder
 
 
 # a yaml whose chunks are already indexed and embedded

@@ -1,13 +1,12 @@
 import math
-import multiprocessing
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 import numpy as np
 from scipy import sparse
 from rag_fs.index.tokenizer import TokenizerOptions, tokenize
 from rag_fs.models import Chunk
+from rag_fs.utils import worker_pool
 
 K1=1.2#the step so each additional sighting doesnt count as much as the first
 B=0.75#how much big chunks are punished
@@ -21,17 +20,46 @@ def tokenize_all(texts: list[str], options: TokenizerOptions = TokenizerOptions(
             out.append(work(text))
         return out
     size=max(1,len(texts)//(workers * 4))
-    context=multiprocessing.get_context("forkserver")
-    with ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:#starts the workers
+    with worker_pool(workers) as pool:#starts the workers
         return list(pool.map(work, texts, chunksize=size))
 
-class KeywordIndex:
+class ChunkRows:
+    def __init__(self):
+        self.chunk_ids:list[str]=[]
+        self.file_paths:list[str]=[]
+
+    def __len__(self)->int:
+        return len(self.chunk_ids)
+
+    def with_new(self,chunks:list[Chunk])->tuple[list[str],list[str]]:
+        ids=self.chunk_ids+[chunk.chunk_id for chunk in chunks]
+        if len(set(ids))!=len(ids):
+            raise ValueError("chunk ids must be unique")
+        return ids,self.file_paths+[str(chunk.file_path) for chunk in chunks]
+
+    def remove(self,file_paths:list[Path])->int:
+        gone={str(path) for path in file_paths}
+        folders=tuple(path+"/" for path in gone)#in case we removed a parent the rest needs to go
+        keep=[]
+        for row,path in enumerate(self.file_paths):#for all the files we have
+            if path not in gone and not path.startswith(folders):
+                keep.append(row)
+        removed=len(self)-len(keep)
+        if removed>0:
+            self.chunk_ids=[self.chunk_ids[row] for row in keep]#we update the rest of the object
+            self.file_paths=[self.file_paths[row] for row in keep]
+            self.keep_rows(keep)
+        return removed
+
+    def keep_rows(self,keep:list[int])->None:
+        raise NotImplementedError
+
+class KeywordIndex(ChunkRows):
     def __init__(self,options:TokenizerOptions=TokenizerOptions(),k1:float=K1,b:float=B):
+        super().__init__()
         self.options=options#question and chunk must be tokenize the same way
         self.k1=k1
         self.b=b
-        self.chunk_ids:list[str]=[]
-        self.file_paths:list[str]=[]
         self.vocabulary:dict[str, int]={}
         self.lengths=np.zeros(0, dtype=np.int64)
         self.matrix=sparse.csc_matrix((0, 0), dtype=np.int32) #r=chunks and c=words
@@ -43,14 +71,7 @@ class KeywordIndex:
         return index
 
     def add(self,chunks:list[Chunk],workers:int=1)->None:
-        ids=[]
-        paths=[]
-        for chunk in chunks:
-            ids.append(chunk.chunk_id)
-            paths.append(str(chunk.file_path))
-        all_ids=self.chunk_ids+ids
-        if len(set(all_ids)) != len(all_ids):
-            raise ValueError("chunk ids must be unique")
+        ids,paths=self.with_new(chunks)
         token_lists = tokenize_all([chunk.index_text for chunk in chunks], self.options, workers)
         rows, cols, counts = [], [], []
         for row, tokens in enumerate(token_lists):#row is the pos of the chunk
@@ -65,31 +86,15 @@ class KeywordIndex:
         self.matrix=sparse.csc_matrix(sparse.vstack([self.matrix, new]))#we never move the old ones
         lengths=np.array([len(tokens) for tokens in token_lists], dtype=np.int64)
         self.lengths=np.concatenate([self.lengths, lengths])
-        self.chunk_ids=all_ids
-        self.file_paths=self.file_paths+paths
+        self.chunk_ids,self.file_paths=ids,paths
 
-    def remove(self,file_paths:list[Path])->int:
-        gone={str(path) for path in file_paths}
-        folders=tuple(path+"/" for path in gone)#in case we removed a parent the rest needs to go
-        keep=[]
-        for row, path in enumerate(self.file_paths):#for all the files we have
-            if path not in gone and not path.startswith(folders):
-                keep.append(row)
-        removed=len(self.chunk_ids)-len(keep)
-        if removed==0:
-            return 0
-        self.chunk_ids=[self.chunk_ids[row] for row in keep]#we update the rest of the object
-        self.file_paths=[self.file_paths[row] for row in keep]
+    def keep_rows(self,keep:list[int])->None:
         self.lengths=self.lengths[keep]
         matrix=self.matrix[keep, :]
         used=np.flatnonzero(np.diff(matrix.indptr))#we remove all unused words
         words=list(self.vocabulary)#the word of each col
         self.vocabulary={words[old]: new for new, old in enumerate(used)}#we swift everything to fill the gaps 
         self.matrix=matrix[:, used]
-        return removed
-
-    def __len__(self) -> int:
-        return len(self.chunk_ids)
 
     def document_frequencies(self) -> dict[str, int]:
         df = np.diff(self.matrix.indptr)
