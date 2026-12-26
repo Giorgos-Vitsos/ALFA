@@ -300,7 +300,7 @@ Every command is `alfa COMMAND CONFIG`, and `--help` shows its options.
 | `label` | asks you for questions and their answers, to measure the search with |
 | `eval` | searches those questions in every way, and shows how often the right text was found |
 | `tune` | tries other settings on part of those questions, for example `--pool-size 20 50`, to choose the best |
-| `compare RESULTS` | reads the csv of `eval` and shows which way of searching is better |
+| `compare RESULTS` | reads the csv of `eval` and shows which way of searching is better, `--base OLD` shows what changed from an older csv |
 | `freeze`, `verify` | save the list of files, and check later that none changed |
 
 | Option of `search` | What it does |

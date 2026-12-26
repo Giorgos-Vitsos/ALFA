@@ -39,7 +39,7 @@ def show_p(p:float)->str:
 def count(rows:list[dict],column:str)->int:
     return len({row[column] for row in rows})
 
-def print_comparison(rows:list[dict],metric:str,column:str)->None:
+def print_comparison(rows:list[dict],metric:str,column:str,choose=pairs)->None:
     whole={"all":rows}
     parts=split_by(rows,column)
     print(f"{metric}, {count(rows,'qid')} questions, {count(rows,'topic_id')} topics")
@@ -48,13 +48,13 @@ def print_comparison(rows:list[dict],metric:str,column:str)->None:
     small=[name for name,part in parts.items() if count(part,"topic_id")<MIN_TOPICS]
     if small:
         print(f"without {', '.join(small)}: fewer than {MIN_TOPICS} topics")
-    if not pairs(rows,metric):
+    if not choose(rows,metric):
         print()
         print("nothing to compare: the file needs two ways that differ only in the mode or only in the reranker")
     else:
-        print_pairs("all the questions",compare(whole,metric),metric)
-        print_pairs("in each group",compare(parts,metric),metric)
-    print_between(between(parts,metric),metric)
+        print_pairs("all the questions",compare(whole,metric,choose),metric)
+        print_pairs("in each group",compare(parts,metric,choose),metric)
+    print_between(between(parts,metric,choose),metric)
 
 def print_means(lines:list[dict],metric:str)->None:
     print()
@@ -63,20 +63,20 @@ def print_means(lines:list[dict],metric:str)->None:
         return
     groups=list(dict.fromkeys(line["group"] for line in lines))
     cells={(line["way"],line["group"]):line for line in lines}
-    print(f"{'average':<16}"+"".join(f"{group:>24}" for group in groups))
+    print(f"{'average':<20}"+"".join(f"{group:>24}" for group in groups))
     for way in dict.fromkeys(line["way"] for line in lines):
         texts=[]
         for group in groups:
             line=cells.get((way,group))
             texts.append("-" if line is None else f"{show_number(line['mean'],metric)} {show_range(line,metric)}")
-        print(f"{way_name(way):<16}"+"".join(f"{text:>24}" for text in texts))
+        print(f"{way_name(way):<20}"+"".join(f"{text:>24}" for text in texts))
 
 def print_pairs(title:str,lines:list[dict],metric:str)->None:
     if not lines:
         return
     tested=METRICS[metric][1] is not None
     print()
-    print(f"{'first minus second, '+title:<44}{'difference':>30}{'higher':>9}{'lower':>7}{'same':>6}"+(f"{'p':>9}{'p holm':>9}" if tested else ""))
+    print(f"{'first minus second, '+title:<50}{'difference':>30}{'higher':>9}{'lower':>7}{'same':>6}"+(f"{'p':>9}{'p holm':>9}" if tested else ""))
     for line in lines:
         name=pair_name(line["a"],line["b"])
         if line["group"]!="all":
@@ -84,7 +84,7 @@ def print_pairs(title:str,lines:list[dict],metric:str)->None:
         same=line["questions"]-line["higher"]-line["lower"]
         numbers=f"{show_number(line['mean'],metric,True)} {show_range(line,metric,True)}"
         ps=f"{show_p(line['p']):>9}{show_p(line['p_holm']):>9}" if tested else ""
-        print(f"{name:<44}{numbers:>30}{line['higher']:>9}{line['lower']:>7}{same:>6}{ps}")
+        print(f"{name:<50}{numbers:>30}{line['higher']:>9}{line['lower']:>7}{same:>6}{ps}")
 
 def print_between(lines:list[dict],metric:str)->None:
     if not lines:

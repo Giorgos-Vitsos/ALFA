@@ -8,6 +8,7 @@ from rag_fs.models import TYPES,UserError
 
 SEED=Config.seed
 MIN_TOPICS=5
+BASE="base "
 TESTS={"mcnemar":mcnemar,"wilcoxon":wilcoxon_test}
 
 def load_results(path:Path)->list[dict]:
@@ -68,12 +69,12 @@ def means(parts:dict[str,list[dict]],metric:str)->list[dict]:
             lines.append({"way":way,"group":group,"questions":questions,"mean":middle,"low":low,"high":high})
     return lines
 
-def compare(parts:dict[str,list[dict]],metric:str)->list[dict]:
+def compare(parts:dict[str,list[dict]],metric:str,choose=pairs)->list[dict]:
     column,name,found_only=METRICS[metric]
     test=TESTS.get(name)
     lines=[]
     for group,rows in parts.items():
-        for a,b in pairs(rows,metric):
+        for a,b in choose(rows,metric):
             by_topic=differences(rows,column,a,b,found_only)
             if len(by_topic)<MIN_TOPICS:
                 continue
@@ -87,14 +88,14 @@ def compare(parts:dict[str,list[dict]],metric:str)->list[dict]:
             line["p_holm"]=p
     return lines
 
-def between(parts:dict[str,list[dict]],metric:str)->list[dict]:
+def between(parts:dict[str,list[dict]],metric:str,choose=pairs)->list[dict]:
     column,_,found_only=METRICS[metric]
     lines=[]
     for (first,rows1),(second,rows2) in combinations(parts.items(),2):
         found=[]
         for way in ways(rows1,metric):#is it harder?
             found.append((way_name(way),values(rows1,metric,way),values(rows2,metric,way)))
-        for a,b in pairs(rows1,metric):#is a better here?
+        for a,b in choose(rows1,metric):#is a better here?
             found.append((pair_name(a,b),differences(rows1,column,a,b,found_only),differences(rows2,column,a,b,found_only)))
         for what,topics1,topics2 in found:
             if len(topics1)<MIN_TOPICS or len(topics2)<MIN_TOPICS:
@@ -118,3 +119,32 @@ def change(rows:list[dict],base:list[dict])->dict|None:
         return None
     middle,low,high=bootstrap(by_topic,SEED)
     return {"mean":middle,"low":low,"high":high}
+
+def join_runs(rows_new:list[dict],rows_base:list[dict])->list[dict]:
+    new=[row["qid"] for row in rows_new]
+    base=[row["qid"] for row in rows_base]
+    only_in_one=set(new)^set(base)
+    if only_in_one:
+        raise UserError(f"the two files dont have the same questions: {', '.join(sorted(only_in_one))}")
+    new_way=set(way_of(row) for row in rows_new)
+    base_way=set(way_of(row) for row in rows_base)
+    both_way=new_way&base_way
+    if not both_way:
+        raise UserError("the two files dont have a single way of searching in common")
+    combined=[]
+    for row in rows_new:
+        if way_of(row) in both_way:
+            combined.append(row)
+    for row in rows_base:
+        if way_of(row) in both_way:
+            temp=dict(row)#so the original dont change
+            temp["mode"]=BASE+temp["mode"]
+            combined.append(temp)
+    return combined
+
+def pair_to_base(rows:list[dict],metric:str)->list[tuple]:
+    wanted=[]
+    for mode,rerank in ways(rows,metric):
+        if not mode.startswith(BASE):
+            wanted.append(((mode,rerank),(BASE+mode,rerank)))
+    return wanted

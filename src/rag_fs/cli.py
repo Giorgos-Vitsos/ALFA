@@ -95,6 +95,7 @@ def build_parser()->argparse.ArgumentParser:
     add_ways(tune_cmd)
     compare_cmd=add("compare",run_compare,"read the results of eval and show which way of searching is better",config=False)
     compare_cmd.add_argument("results",type=Path,help="the csv that eval saved")
+    compare_cmd.add_argument("--base",type=Path,default=None,help="an older csv of eval, to see what changed since then")
     compare_cmd.add_argument("--metric",choices=list(METRICS),default="mrr",help="without it, mrr")
     compare_cmd.add_argument("--by",choices=list(GROUPS),default="type",help="how to group the questions, without it by type")
     return parser
@@ -472,10 +473,16 @@ def run_tune(args:argparse.Namespace)->None:
     print(f"saved in {path}")
 
 def run_compare(args:argparse.Namespace)->None:
-    from rag_fs.eval.compare import load_results
+    from rag_fs.eval.compare import join_runs,load_results,pair_to_base,pairs
     from rag_fs.eval.report import print_comparison
 
-    print_comparison(load_results(args.results),args.metric,GROUPS[args.by])
+    rows=load_results(args.results)
+    choose=pairs
+    if args.base is not None:
+        rows=join_runs(rows,load_results(args.base))
+        choose=pair_to_base
+        print(f"{args.results.name} minus {args.base.name}")
+    print_comparison(rows,args.metric,GROUPS[args.by],choose)
 
 def stats_line(name:str,stats:dict)->str:
     words=stats["words"]

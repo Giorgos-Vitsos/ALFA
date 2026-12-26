@@ -80,6 +80,55 @@ def test_a_line_that_was_deleted(results, capsys):
     assert "q023" in fails(capsys, "compare", results)
 
 
+# ---------- --base: another run, for example with another chunker ----------
+
+@pytest.fixture
+def base(results, tmp_path):
+    rows = load_rows(results)
+    for r in rows:
+        r["rr"] = 0.25 if r["mode"] == "bm25" else r["rr"]
+    return save_run(rows, Config(), tmp_path / "results", "older", [])
+
+
+def test_base(results, base, capsys):
+    out, err = run(capsys, "compare", results, "--base", base)
+    assert out.splitlines()[0] == "try.csv minus older.csv" and err == ""
+    assert "24 questions, 12 topics" in out and "hybrid vs bm25" not in out
+    better, same = [next(line for line in out.splitlines() if line.startswith(name)) for name in ("bm25 vs base bm25", "hybrid vs base hybrid")]
+    assert "+0.250 (+0.250 to +0.250)" in better and "+0.000 (+0.000 to +0.000)" in same
+
+
+def test_base_the_other_way_round(results, base, capsys):
+    out, _ = run(capsys, "compare", base, "--base", results)
+    assert "-0.250 (-0.250 to -0.250)" in out
+
+
+def test_base_the_same_file(results, capsys):
+    out, _ = run(capsys, "compare", results, "--base", results)
+    assert "+0.000 (+0.000 to +0.000)" in out and "nan" not in out and "+0.250" not in out
+
+
+@pytest.mark.parametrize("metric", list(METRICS))
+@pytest.mark.parametrize("by", list(GROUPS))
+def test_base_every_metric_and_group(results, base, capsys, metric, by):
+    out, _ = run(capsys, "compare", results, "--base", base, "--metric", metric, "--by", by)
+    assert "vs base" in out and "nan" not in out and "None" not in out
+
+
+def test_base_no_file(results, tmp_path, capsys):
+    assert "nothing.csv" in fails(capsys, "compare", results, "--base", tmp_path / "nothing.csv")
+
+
+def test_base_is_not_results(results, capsys):
+    assert "try.yaml is not a csv" in fails(capsys, "compare", results, "--base", results.with_suffix(".yaml"))
+
+
+def test_base_with_other_questions(results, tmp_path, capsys):
+    fewer = [r for r in load_rows(results) if r["qid"] != "q005"]
+    other = save_run(fewer, Config(), tmp_path / "results", "fewer", [])
+    assert "q005" in fails(capsys, "compare", results, "--base", other)
+
+
 def test_loads_no_models(results):
     code = "from rag_fs.cli import main\nmain(['compare', sys.argv[1]])"
     assert loaded_after(["sentence_transformers", "torch", "pandas", "rag_fs.ingest.pipeline"], code, results) == "[]"

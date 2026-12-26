@@ -9,6 +9,11 @@ means(parts, metric) -> list of dict          way, group, questions, mean, low, 
 compare(parts, metric) -> list of dict        group, a, b, questions, higher, lower, mean, low, high, p, p_holm
 between(parts, metric) -> list of dict        first, second, what, mean, low, high: is the number bigger in the first group?
 Fewer than MIN_TOPICS topics: no line at all.
+
+Two runs (two csv), for example with another chunker:
+join_runs(rows, base) -> rows                 the rows of both, the mode of the base ones starts with "base "
+pair_to_base(rows, metric) -> list of (a, b)     like pairs, but each way with itself in the base: (hybrid, base hybrid)
+compare and between take pair_to_base in the place of pairs: compare(parts, metric, pair_to_base)
 """
 import random
 from statistics import mean
@@ -16,8 +21,9 @@ from statistics import mean
 import pytest
 
 from helpers.evals import ALL, BM25, BM25_R, DENSE, DENSE_R, HYBRID, HYBRID_R, row, two_ways
-from rag_fs.eval.compare import between, compare, means, MIN_TOPICS, pairs, SEED, split_by, ways
+from rag_fs.eval.compare import between, compare, join_runs, means, MIN_TOPICS, pair_to_base, pairs, SEED, split_by, ways
 from rag_fs.eval.stats import bootstrap, holm, interaction, wilcoxon_test
+from rag_fs.models import UserError
 
 
 # ---------- which ways and which comparisons ----------
@@ -192,6 +198,89 @@ def test_between_mrr_found():
     b = [row(f"b{i}", BM25, 0.5) for i in range(5)]
     assert between({"a": a, "b": b}, "mrr-found")[0]["mean"] == 0
     assert between({"a": a, "b": b}, "mrr")[0]["mean"] < 0
+
+
+# ---------- two runs: what changed, each way with itself ----------
+
+def base(way):
+    return "base " + way[0], way[1]
+
+
+def one_run(way, numbers, kind="prose", start=0, **more):
+    return [row(f"{i:03}", way, rr, kind=kind, **more) for i, rr in enumerate(numbers, start=start)]
+
+
+def test_join_marks_the_rows_of_the_base():
+    new, old = one_run(BM25, [1, 0.5]), one_run(BM25, [0.2, 0])
+    assert join_runs(new, old) == new + [{**r, "mode": "base bm25"} for r in old]
+    assert {r["mode"] for r in new + old} == {"bm25"}  # what we gave did not change
+
+
+# a way that only one run has cannot be compared
+def test_join_keeps_only_the_ways_of_both():
+    new = [row("1", way) for way in (BM25, DENSE, HYBRID_R)]
+    old = [row("1", way) for way in (HYBRID, HYBRID_R, BM25)]
+    assert [(r["mode"], r["rerank"]) for r in join_runs(new, old)] == [BM25, HYBRID_R, base(HYBRID_R), base(BM25)]
+
+
+def test_join_with_no_common_way():
+    with pytest.raises(UserError, match="way"):
+        join_runs(one_run(BM25, [1]), one_run(BM25_R, [1]))
+
+
+# dev against test, or a question written between the two runs: the message says which
+@pytest.mark.parametrize("new, old", [([1, 1, 1], [1, 1]), ([1, 1], [1, 1, 1])], ids=["only in the new", "only in the base"])
+def test_join_with_other_questions(new, old):
+    with pytest.raises(UserError, match="002") as error:
+        join_runs(one_run(BM25, new), one_run(BM25, old))
+    assert "000" not in str(error.value)
+
+
+def test_pair_to_base_of_a_full_run():
+    rows = join_runs([row("1", way) for way in ALL], [row("1", way) for way in ALL])
+    assert pair_to_base(rows, "mrr") == [(way, base(way)) for way in ALL]
+    assert pair_to_base(rows, "recall") == [(way, base(way)) for way in (BM25, DENSE, HYBRID)]
+
+
+# recall is the same with the reranker, so when the other run has only that, it is what we compare
+def test_pair_to_base_recall_when_one_run_has_only_the_reranker():
+    rows = join_runs([row("1", way) for way in (BM25, BM25_R)], [row("1", BM25_R)])
+    assert pair_to_base(rows, "recall") == [(BM25_R, base(BM25_R))]
+
+
+def test_compare_two_runs_by_hand():
+    rows = join_runs(one_run(HYBRID, [1, 1, 1, 0.5, 0, 0]), one_run(HYBRID, [0.5, 0, 0, 1, 0, 0]))
+    line, = compare({"all": rows}, "mrr", pair_to_base)
+    assert (line["a"], line["b"]) == (HYBRID, base(HYBRID))
+    assert (line["questions"], line["higher"], line["lower"]) == (6, 3, 1)
+    assert line["mean"] == pytest.approx(2 / 6) and line["low"] <= line["mean"] <= line["high"]  # the new minus the base
+    assert line["p"] == line["p_holm"] == pytest.approx(wilcoxon_test([0.5, 1, 1, -0.5, 0, 0]))
+
+
+def test_two_runs_with_the_questions_in_another_order():
+    new, old = one_run(BM25, [1, 0.5, 0, 1, 0.2, 0]), one_run(BM25, [0, 0.5, 1, 0, 0, 0.2])
+    same, other = compare({"all": join_runs(new, old)}, "mrr", pair_to_base), compare({"all": join_runs(new, old[::-1])}, "mrr", pair_to_base)
+    assert same == other
+
+
+# six ways are six comparisons, and holm counts all of them
+def test_two_runs_holm():
+    rng = random.Random(4)
+    new = [row(str(i), way, rng.choice([0.5, 1])) for i in range(12) for way in ALL]
+    old = [row(str(i), way, rng.choice([0, 0.2, 0.5])) for i in range(12) for way in ALL]
+    lines = compare({"all": join_runs(new, old)}, "mrr", pair_to_base)
+    assert [line["a"] for line in lines] == ALL
+    assert [line["p_holm"] for line in lines] == pytest.approx(holm([line["p"] for line in lines]))
+    assert any(line["p_holm"] > line["p"] for line in lines)
+
+
+# did the change help the one type more than the other?
+def test_two_runs_between_the_groups():
+    new = one_run(BM25, [1] * 5) + one_run(BM25, [0.75] * 5, "lexical", 10)
+    old = one_run(BM25, [0.25] * 5) + one_run(BM25, [0.5] * 5, "lexical", 10)
+    lines = between(split_by(join_runs(new, old), "evidence_type"), "mrr", pair_to_base)
+    found = {line["what"]: line["mean"] for line in lines}
+    assert found == pytest.approx({"bm25": 0.25, "base bm25": -0.25, "bm25 vs base bm25": 0.5})
 
 
 # ---------- the same rows give the same tables, and the averages agree with eval ----------

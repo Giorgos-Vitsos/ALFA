@@ -1,8 +1,8 @@
 # the tables that alfa eval, compare and tune print
 import re
 
-from helpers.evals import BM25, row, two_ways
-from rag_fs.eval.compare import MIN_TOPICS
+from helpers.evals import BM25, HYBRID_R, row, two_ways
+from rag_fs.eval.compare import join_runs, MIN_TOPICS, pair_to_base
 from rag_fs.eval.report import print_comparison, print_summary, print_tuning
 
 
@@ -68,6 +68,19 @@ def test_the_time_prints_without_p(capsys):
 def test_too_few_topics_everywhere(capsys):
     out = printed(capsys, two_ways([1, 1], [0, 0]))
     assert "no averages" in out and f"{MIN_TOPICS} topics" in out and "nan" not in out
+
+
+# two runs: the same tables, but each way against itself in the base; a question of both runs counts once
+def test_two_runs(capsys):
+    new = [row(str(i), way, 1.0, kind=kind) for i, kind in enumerate(["prose"] * 6 + ["lexical"] * 6) for way in (BM25, HYBRID_R)]
+    old = [r | {"rr": 0.25 if r["evidence_type"] == "prose" else 0.75} for r in new]
+    print_comparison(join_runs(new, old), "mrr", "evidence_type", pair_to_base)
+    out = capsys.readouterr().out
+    assert "12 questions, 12 topics" in out and "nothing to compare" not in out
+    for text in ("bm25 vs base bm25", "hybrid+rerank vs base hybrid+rerank", "prose - lexical: bm25 vs base bm25"):
+        assert text in out
+    assert "hybrid+rerank vs bm25" not in out
+    assert out.count("+0.750 (") == 2 and out.count("+0.500 (") >= 3
 
 
 # ---------- alfa tune ----------
