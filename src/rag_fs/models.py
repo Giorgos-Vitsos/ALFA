@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import json
 import dataclasses
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 STATUSES=("ok","ocr","empty","failed","unsupported")
@@ -83,7 +83,7 @@ class RetrievalResult:
     timings:dict[str,float]
 
 @contextmanager
-def safe_path(path:str|Path)->Iterator[Path]:
+def safe_path(path:str|Path)->Generator[Path]:
     path=Path(path)#make sure its the correct type
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_name(path.name+".temp")

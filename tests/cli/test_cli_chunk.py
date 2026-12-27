@@ -1,5 +1,7 @@
 # the chunk command: the saved chunks and stats, --sample, and show --chunks (D113)
 import json
+import re
+import time
 
 import pytest
 
@@ -89,10 +91,22 @@ def test_chunk_summary(tmp_path, capsys):
         w, c = s["words"], s["chars"]
         return (f"{name}: {s['chunks']} chunks, {s['empty']} empty, words {w['mean']:.1f}/{w['median']:.1f}/{w['p90']}, "
                 f"chars {c['mean']:.1f}/{c['median']:.1f}/{c['p90']}")
-    assert capsys.readouterr().out.splitlines() == [
-        f"Chunks {len(chunks)} from 5 documents (content_aware)", "",
+    first, *rest = capsys.readouterr().out.splitlines()
+    assert re.fullmatch(rf"Chunks {len(chunks)} from 5 documents \(content_aware\) in \d+\.\d s", first)
+    assert rest == [
+        "",
         *[line(kind, [c for c in chunks if c.content_type == kind]) for kind in ["binary", "code", "prose", "tabular"]],
         line("all", chunks)]
+
+
+# all the work is timed, in seconds
+def test_chunk_time(tmp_path, capsys, monkeypatch):
+    def slow(doc, config):
+        time.sleep(0.08)
+        return chunk_doc(doc, config)
+    monkeypatch.setattr("rag_fs.ingest.chunker.chunk_doc", slow)
+    out = run(capsys, "chunk", chunk_setup(tmp_path)[0]).out
+    assert 0.4 <= float(re.findall(r" in (\d+\.\d) s$", out, re.MULTILINE)[0]) < 10
 
 
 # the summary is safe to share: numbers only, no names of files
@@ -182,7 +196,7 @@ def test_chunk_sample_follows_the_seed(tmp_path, capsys):
     first, _ = sampled(tmp_path / "one", capsys, 3)
     again, _ = sampled(tmp_path / "two", capsys, 3)
     other, _ = sampled(tmp_path / "three", capsys, 3, seed=15)
-    assert first == again
+    assert first.splitlines()[1:] == again.splitlines()[1:]     # the first line has the time
     assert blocks(first)["prose"]["ids"] != blocks(other)["prose"]["ids"]
 
 

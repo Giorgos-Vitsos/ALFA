@@ -1,10 +1,13 @@
 # the index command (D132, D134): from saved chunks to a saved index, and what the index answers for a question
+import re
+
 import pytest
 
 from helpers.chunks import chunk
 from helpers.cli import (
     SAME_WORDS, WORDS, bm25_setup, chunks_file, cli, fails, index_file, load_index, results, run, search,
 )
+from rag_fs.cli import human_readable_bytes
 from rag_fs.config import Config, IndexConfig, load_config
 from rag_fs.index.greeklish import expand_query
 from rag_fs.index.store import SearchIndex
@@ -138,3 +141,22 @@ def test_index_no_chunks_file(here, capsys):
 def test_index_logs_nothing(here):
     cli("index", bm25_setup(here))
     assert not (here / "data").exists()
+
+
+# --- sizes: how big the saved files are ---
+
+def test_sizes_prints(indexed, here, capsys):
+    before = {p: p.read_bytes() for p in here.rglob("*") if p.is_file()}
+    lines = [line for line in run(capsys, "sizes", indexed).out.splitlines() if line]
+    chunks, index = chunks_file(here).stat().st_size, index_file(here).stat().st_size
+    assert [re.split(r"\s{2,}", line) for line in lines] == [
+        ["documents", "-"], ["chunks", human_readable_bytes(chunks)], ["index", human_readable_bytes(index)], ["vectors", "-"],
+        ["ingest cache", "-"], ["vector cache", "-"], ["total", human_readable_bytes(chunks + index)]]
+    assert len({len(line) for line in lines}) == 1      # the numbers end in the same column
+    assert {p: p.read_bytes() for p in here.rglob("*") if p.is_file()} == before
+
+
+def test_sizes_before_anything_was_made(here, capsys):
+    (here / "exp.yaml").write_text("seed: 3\n")
+    assert run(capsys, "sizes", here / "exp.yaml").out.splitlines()[-1].split() == ["total", "0.0", "B"]
+    assert "not here" in fails(capsys, "sizes", here / "not here.yaml")

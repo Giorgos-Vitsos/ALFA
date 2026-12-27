@@ -294,6 +294,7 @@ Every command is `alfa COMMAND CONFIG`, and `--help` shows its options.
 | `chunk` | cuts the text into chunks |
 | `index` | builds the index for the search by words |
 | `embed` | makes the vectors for the search by meaning |
+| `sizes` | shows how much space the saved text, index and vectors take |
 | `search "QUESTION"` | searches; without a question it keeps asking for one |
 | `ask "QUESTION"` | answers in words with the LLM; without a question it keeps asking for one |
 | `show FILE` | prints the text of a file, as it was read |

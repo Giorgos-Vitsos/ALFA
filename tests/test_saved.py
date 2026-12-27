@@ -8,7 +8,7 @@ from helpers.cli import WORDS, bm25_setup, cli
 from rag_fs.config import ChunkingConfig, Config, IndexConfig, IngestConfig, load_config
 from rag_fs.models import UserError, save_jsonl
 from rag_fs.saved import (check_chunks, chunks_path, index_path, load_chunks, load_documents, load_search, log_question,
-                          vectors_path)
+                          sizes, vectors_path)
 
 
 @pytest.fixture
@@ -49,6 +49,33 @@ def test_log_question(tmp_path):
 def test_no_log(here):
     log_question("rent", "")
     assert list(here.iterdir()) == []
+
+
+# --- sizes: how many bytes each saved file is, None when it is not there ---
+
+NAMES = ["documents", "chunks", "index", "vectors", "ingest cache", "vector cache"]
+
+
+def sized(tmp_path, strategy="content_aware"):
+    return Config(ingest=IngestConfig(documents=str(tmp_path / "documents.jsonl"), cache=str(tmp_path / "cache.db")),
+                  chunking=ChunkingConfig(strategy=strategy, chunks_dir=str(tmp_path / "chunks")),
+                  index=IndexConfig(folder=str(tmp_path / "index"), vector_cache=str(tmp_path / "vectors.db")))
+
+
+def test_sizes(tmp_path):
+    config = sized(tmp_path)
+    assert list(sizes(config).items()) == [(name, None) for name in NAMES] and list(tmp_path.iterdir()) == []
+    paths = [tmp_path / "documents.jsonl", chunks_path(config), index_path(config), vectors_path(config), tmp_path / "cache.db", tmp_path / "vectors.db"]
+    for size, path in enumerate(paths):
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"x" * size * 1000)
+    assert list(sizes(config).items()) == [(name, size * 1000) for size, name in enumerate(NAMES)]     # an empty file is 0, not None
+
+
+def test_sizes_of_the_strategy_of_the_yaml(tmp_path):
+    chunks_path(sized(tmp_path)).parent.mkdir()
+    chunks_path(sized(tmp_path)).write_bytes(b"12345")
+    assert sizes(sized(tmp_path))["chunks"] == 5 and sizes(sized(tmp_path, "naive"))["chunks"] is None
 
 
 # --- load_search: everything that a search needs, from the files that the yaml names ---

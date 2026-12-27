@@ -15,7 +15,7 @@ def test_import_is_light():
     assert loaded_after(READ_FILES + MODEL, "import rag_fs.cli") == "[]"
 
 
-@pytest.mark.parametrize("args", [["index"], ["search", "retriever"], ["search"], ["search", "retriever", "--text"]])
+@pytest.mark.parametrize("args", [["index"], ["search", "retriever"], ["search"], ["search", "retriever", "--text"], ["sizes"]])
 def test_index_and_search_are_light(indexed, args):
     assert loaded_after(READ_FILES + MODEL, RUN, *args, indexed) == "[]"
 

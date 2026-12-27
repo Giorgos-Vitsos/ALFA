@@ -7,6 +7,7 @@ import pytest
 
 from helpers.cli import cli, fails, loaded_after, MODELS2, run, setup
 from helpers.cli_evals import add_questions, BM25, GREP, nothing_saved, QUERIES, rows, TEXTS, WAYS, whole
+from helpers.models import FakeCrossEncoder, FakeSentenceTransformer
 from rag_fs.config import load_config
 from rag_fs.eval.label import load_queries
 from rag_fs.ingest.file_scanner import file_sha256
@@ -189,6 +190,27 @@ def test_the_yaml_next_to_it(words, here, capsys):
     assert file_sha256(here / "questions.jsonl") in notes
     assert file_sha256(here / "out" / "chunks" / "chunks-content_aware.jsonl") in notes
     assert "split dev, 2 questions" in notes and "4 chunks" in notes
+
+
+# the times mean nothing without it, and the yaml may only say auto: what the models really used, here a made-up card
+@pytest.mark.parametrize("flags, device", [([], "cuda:0"), (["--mode", "dense", "--no-rerank"], "cuda:0"), (["--mode", "bm25", "--rerank"], "cuda:0"),
+                                           (["--mode", "bm25", "--no-rerank"], "cpu")])
+def test_the_device_is_kept(evals, here, capsys, monkeypatch, flags, device):
+    for fake_model in (FakeSentenceTransformer, FakeCrossEncoder):
+        monkeypatch.setattr(fake_model, "device", property(lambda _: Card(), lambda *_: None), raising=False)
+    out = run(capsys, "eval", evals, *flags, "--name", "a").out
+    assert f"device {device}" in out.splitlines()
+    assert f"# device {device}" in (here / "out" / "results" / "a.yaml").read_text(encoding="utf-8").splitlines()
+
+
+# torch gives an object and not a text
+class Card:
+    def __str__(self):
+        return "cuda:0"
+
+
+def test_the_device_without_a_card(evals, here, capsys):
+    assert "device cpu" in run(capsys, "eval", evals).out.splitlines()
 
 
 # found before the search, not after an hour

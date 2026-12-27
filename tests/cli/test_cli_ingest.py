@@ -1,4 +1,6 @@
 # the ingest and scan commands
+import re
+import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ from rag_fs.config import CorpusConfig
 from rag_fs.ingest import file_scanner
 from rag_fs.ingest.cache import get_cached, open_cache
 from rag_fs.ingest.file_scanner import scan
+from rag_fs.ingest.pipeline import read_files
 from rag_fs.logs import progress
 from rag_fs.models import Document, load_jsonl
 
@@ -77,6 +80,17 @@ def test_ingest_summary(tmp_path, fork, capsys):
                  "Ignored 2", "ignored_dir 1", "ignored_file 1"]:
         assert line in lines
     assert "ocr 0" not in lines  # statuses with no documents are not shown
+
+
+# the last line: how long all of it took, in seconds
+def test_ingest_time(tmp_path, fork, capsys, monkeypatch):
+    def slow(*args, **more):
+        time.sleep(0.4)
+        return read_files(*args, **more)
+    monkeypatch.setattr("rag_fs.ingest.pipeline.read_files", slow)
+    root, data, yaml_file = corpus_setup(tmp_path, {"a.txt": "a"})
+    found = re.fullmatch(r"took (\d+\.\d) s", run(capsys, "ingest", yaml_file).out.splitlines()[-1])
+    assert found and 0.4 <= float(found[1]) < 10
 
 
 # the summary has no names of files: it is safe to share

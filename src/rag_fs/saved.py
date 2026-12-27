@@ -75,3 +75,17 @@ def load_reranker(config:Config):
         return Reranker(config.models)
     except ModelNotDownloaded as e:
         raise UserError(f"{e}. No reranker model was found, download it or use --no-rerank to disable it") from e
+
+def sizes(config:Config)->dict[str,int|None]:
+    paths={
+        "documents":Path(config.ingest.documents),
+        "chunks":chunks_path(config),
+        "index":index_path(config),
+        "vectors":vectors_path(config),
+        "ingest cache":Path(config.ingest.cache),
+        "vector cache":Path(config.index.vector_cache)
+    }
+    found={}
+    for name,path in paths.items():
+        found[name]=path.stat().st_size if path.is_file() else None
+    return found

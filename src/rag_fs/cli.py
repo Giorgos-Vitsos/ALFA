@@ -16,7 +16,7 @@ from rag_fs.ingest.snapshot import build_snapshot,compare_snapshot,read_snapshot
 from rag_fs.logs import end_progress,progress,show_warnings
 from rag_fs.models import STATUSES,Chunk,Document,RetrievalResult,UserError,safe_path,save_jsonl
 from rag_fs.retrieve.retriever import rank_files
-from rag_fs.saved import check_chunks,chunks_path,index_path,load_chunks,load_documents,load_reranker,load_search,log_question,vectors_path
+from rag_fs.saved import check_chunks,chunks_path,index_path,load_chunks,load_documents,load_reranker,load_search,log_question,sizes,vectors_path
 
 if TYPE_CHECKING:
     from rag_fs.generate.answer import Answer
@@ -67,6 +67,7 @@ def build_parser()->argparse.ArgumentParser:
     verify_cmd.add_argument("--list",action="store_true",default=False,help="also print which files changed")
     add("index",run_index,"build the search index from the chunks")
     add("embed",run_embed,"make the vectors of the chunks for the dense search")
+    add("sizes",run_sizes,"show how big the saved files are")
     search_cmd=add("search",run_search,"find the chunks that match a question")
     search_cmd.add_argument("question",nargs="*")
     search_cmd.add_argument("-n",type=int,default=None,help="how many results, without it top_k of the yaml")
@@ -192,6 +193,7 @@ def run_ingest(args:argparse.Namespace)->None:
     config=args.config
     if not config.corpus.roots:
         raise UserError("The config has no corpus roots")
+    start=time.perf_counter()
     db=open_cache(Path(config.ingest.cache))
     if args.rebuild is not None:#if we have rebuild command
         drop_cached(db,[ext_of(text) for text in args.rebuild] or None)#without extensions we rebuild everything
@@ -201,7 +203,9 @@ def run_ingest(args:argparse.Namespace)->None:
     docs=read_files(result.files,config.corpus,config.ocr,db,config.ingest.workers,progress("read","files"),inner_ignored)
     end_progress()
     save_jsonl(docs,config.ingest.documents)
+    seconds=time.perf_counter()-start
     print_summary(docs,ScannerResult(result.files,result.ignored+inner_ignored))
+    print(f"took {seconds:.1f} s")
 
 def run_chunk(args:argparse.Namespace)->None:
     from rag_fs.ingest.chunker import by_type,chunk_doc,chunk_stats
@@ -209,14 +213,16 @@ def run_chunk(args:argparse.Namespace)->None:
     config=args.config
     if args.sample is not None and args.sample<1:
         raise UserError("Sample should be at least 1")
+    start=time.perf_counter()
     docs=load_documents(config)
     chunks=[chunk for doc in docs for chunk in chunk_doc(doc,config.chunking)]#for each parsed file we chunk it
     out=chunks_path(config)
     save_jsonl(chunks,out)
+    seconds=time.perf_counter()-start
     stats=chunk_stats(chunks,len(docs),config.chunking)
     with safe_path(out.with_suffix(".stats.json")) as temp:
         temp.write_text(json.dumps(stats,ensure_ascii=False,indent=2),encoding="utf-8")
-    print(f"Chunks {len(chunks)} from {len(docs)} documents ({config.chunking.strategy})")
+    print(f"Chunks {len(chunks)} from {len(docs)} documents ({config.chunking.strategy}) in {seconds:.1f} s")
     print()
     for kind,numbers in stats["by_type"].items():
         print(stats_line(kind,numbers))
@@ -434,6 +440,9 @@ def run_eval(args:argparse.Namespace)->None:
     length=sum(len(chunk.text) for chunk in chunks.values())/len(chunks)
     about=f"{len(queries)} question{'' if len(queries)==1 else 's'}, {len(chunks)} chunks ({strategy}, {length:.0f} characters on average)"
     print(f"{args.split}: {about}")
+    model=retriever.embedder or retriever.reranker
+    device=str(model.model.device) if model else "cpu"
+    print(f"device {device}")
     if args.split=="test":
         print("the test questions are for the final numbers: run them once, after the settings are chosen")
     rows=evaluate(queries,right,searches,strategy,progress=progress("searched","questions"))
@@ -442,7 +451,7 @@ def run_eval(args:argparse.Namespace)->None:
         rows+=grep_rows(queries,docs)
     files=answer_files(queries,docs)
     rows=[{**row,**files[row["qid"]]} for row in rows]
-    notes=[f"alfa eval, {datetime.now():%Y-%m-%d %H:%M}",f"split {args.split}, {about}",
+    notes=[f"alfa eval, {datetime.now():%Y-%m-%d %H:%M}",f"split {args.split}, {about}",f"device {device}",
         f"sha256 of the questions {file_sha256(config.eval.queries)}",f"sha256 of the chunks {file_sha256(chunks_path(config))}"]
     path=save_run(rows,config,config.eval.results,name,notes)
     print_summary(rows,retriever.config.pool_size)
@@ -493,6 +502,13 @@ def run_compare(args:argparse.Namespace)->None:
         choose=pair_to_base
         print(f"{args.results.name} minus {args.base.name}")
     print_comparison(rows,args.metric,GROUPS[args.by],choose)
+
+def run_sizes(args:argparse.Namespace)->None:
+    total=0
+    for name,size in sizes(args.config).items():
+        print(f"{name:<16}{'-' if size is None else human_readable_bytes(size):>12}")
+        total+=size or 0
+    print(f"{'total':<16}{human_readable_bytes(total):>12}")
 
 def run_failures(args:argparse.Namespace)->None:
     from rag_fs.eval.compare import load_results
