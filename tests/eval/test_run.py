@@ -4,7 +4,7 @@ answer_files(queries, documents) -> {qid: {"quality": ..., "file_type": ...}}
     quality     "clean" if at least one file with the answer has no quality_reasons, else "flagged"
     file_type   the extension of the files with the answer, "mixed" if they have more than one
 
-grep_words(question) -> the words a person would give to grep: no stop words, small letters, each one once
+grep_words(question) -> the words a person would give to grep: no small words that say nothing (in english, greek or greeklish), small letters, each one once
 grep_rows(queries, documents) -> one line of the csv for each question
     the files with the most different words of the question first, then the ones with the most matches, then by name
     a word is found inside other words too, as grep does
@@ -143,11 +143,18 @@ def test_progress():
 # ---------- grep ----------
 
 @pytest.mark.parametrize("question, words", [
-    ("How much is the rent?", ["much", "is", "rent"]),
+    ("How much is the rent?", ["much", "rent"]),
     ("rent RENT Rent", ["rent"]),
-    ("what does (foo_bar.py) do?", ["foo_bar.py", "do"]),
+    ("what does (foo_bar.py) do?", ["foo_bar.py"]),
     ("what's 256-bit?", ["what's", "256-bit"]),
-    ("Πότε είναι η προθεσμία;", ["πότε", "προθεσμία"]),
+    ("Πότε είναι η προθεσμία;", ["προθεσμία"]),
+    ("Is it for the cat, or with us and not in this flat?", ["cat", "flat"]),
+    ("pote einai i prothesmia kai ti prepei na kanw?", ["prothesmia", "prepei", "kanw"]),
+    ("what is the mass of the two cars in town?", ["mass", "two", "cars", "town"]),     # small words only in greeklish
+    ("mass", ["mass"]),
+    ("einai san prothesmia kai ti kanw?", ["prothesmia", "kanw"]),     # san is also a common english word
+    ("what is C?", ["c"]),
+    ("what is it for?", []),
     ("the of a ?!", [])])
 def test_the_words_for_grep(question, words):
     assert grep_words(question) == words
@@ -164,6 +171,15 @@ def place(question, right, **texts):
 @pytest.mark.parametrize("right, expected", [("both", 1), ("many", 2), ("few", 3), ("none", None)])
 def test_different_words_first_then_matches(right, expected):
     assert place("rent flat", right, few="the rent", many="rent rent rent rent", none="a cat", both="rent of the flat") == expected
+
+
+# "in" is inside "deadline" and in every long text: it must not bring the long file first
+@pytest.mark.parametrize("question, short, long", [
+    ("What is the deadline for the project in CS-101?", "CS-101 project deadline: Friday", "this project is good for all in it. "),
+    ("Πόσο είναι το ενοίκιο και πότε πληρώνεται;", "ενοίκιο 450", "πόσο καλό, πότε θα έρθεις; "),
+    ("pote einai i prothesmia?", "prothesmia 12/5", "einai i ti kai pote ")])
+def test_small_words_do_not_bring_long_files_first(question, short, long):
+    assert place(question, "short", short=short, long=long * 40) == 1
 
 
 def test_the_same_matches_go_by_name():

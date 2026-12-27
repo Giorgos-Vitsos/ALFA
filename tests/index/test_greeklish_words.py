@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from helpers.cases import cases
-from rag_fs.index.greeklish import (COMMON_ENGLISH, GeneralWords, GreeklishLookup, fits, general_words, greek_question,
+from rag_fs.index.greeklish import (COMMON_ENGLISH, GeneralWords, GreeklishLookup, expand_query, fits, general_words, greek_question,
                                     greek_sentence, load_wordlist, question_language)
 
 GREEK = {"να": 9000, "δεν": 5000, "για": 4000, "στην": 3000, "στον": 2900, "και": 8000, "είναι": 5200, "το": 7000,
@@ -33,7 +33,7 @@ GREEK = {"να": 9000, "δεν": 5000, "για": 4000, "στην": 3000, "στο
          "πας": 1800, "ιδέα": 700, "συμβόλαιο": 30, "ώρα": 1600, "ανάβει": 20, "θέρμανση": 8, "Μέρα": 50,
          "μερα": 3, "κάνω": 900, "τα": 4000, "πόσο": 1000, "πληρώνω": 15, "γυμναστήριο": 12}
 COMMON = {"you": 2000, "the": 1900, "which": 900, "has": 850, "file": 700, "is": 1800, "what": 1700, "pass": 600,
-          "idea": 650, "project": 500}
+          "idea": 650, "project": 500, "mass": 450, "two": 440, "san": 430, "h": 420}
 RARE = {"den": 5, "python": 3, "install": 4, "contract": 2}
 # the common words first, then enough other words to push the rare ones out of the first COMMON_ENGLISH
 ENGLISH = {**{w: n * 10**6 for w, n in COMMON.items()}, **{f"other{n}": 10**5 for n in range(COMMON_ENGLISH)}, **RARE}
@@ -133,6 +133,12 @@ def test_the_real_lists_are_in_the_package():
     "nothing latin": ("C++ 2024", "unknown"),
     "empty": ("", "unknown"),
     "words of both": ("to", "unknown"),
+    # they sound like μας and το, but they are common English words: no vote
+    "english that sounds like a small greek word": ("mass", "unknown"),
+    "two of them": ("two mass", "unknown"),
+    "with an english word": ("project mass", "english"),
+    "with a greeklish word": ("san karavi", "greeklish"),
+    "one letter is the greek article": ("h", "greeklish"),
 })
 def test_language(general, empty, question, expected):
     assert question_language(question, empty, general) == expected
@@ -156,6 +162,8 @@ def test_language_does_not_depend_on_the_files(general):
     # den is a rare english word and a greek small word: in an english question it stays
     "english with a word that sounds greek": ("which den has the idea", "which den has the idea"),
     "greek stays": ("πότε πήγα στον κτηνίατρο", "πότε πήγα στον κτηνίατρο"),
+    "only an english word that sounds small": ("mass", "mass"),
+    "the same word in greeklish goes": ("san karavi", "καράβι"),
 })
 def test_search_question(general, empty, question, expected):
     assert greek_question(question, empty, general) == expected
@@ -189,6 +197,18 @@ def test_unknown_language_works_like_without_the_lists(general):
     question = "idea"  # english and greek at the same time, so no vote
     assert question_language(question, files, general) == "unknown"
     assert greek_question(question, files, general) == greek_question(question, files)
+
+
+def test_unknown_language_keeps_the_common_english_words(general):
+    files = GreeklishLookup({"ιδεα": 5})  # idea becomes ιδεα, and mass must not be lost with it
+    assert greek_question("mass idea", files, general) == "mass ιδεα"
+
+
+# without the lists: the question is greeklish, so all the small words go
+def test_expand_keeps_the_common_english_words(general, empty):
+    words = ["mass", "two", "h", "ths", "report"]
+    assert expand_query(words, empty, None, general) == [["mass"], ["two"], ["report"]]
+    assert expand_query(words, empty) == [["report"]]
 
 
 def test_without_the_lists_nothing_changes(empty):

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
 from rag_fs.index.keyword import KeywordIndex
-from rag_fs.index.greeklish import GreeklishLookup,expand_query
+from rag_fs.index.greeklish import GreeklishLookup,expand_query,general_words,question_language
 from rag_fs.index.typos import TypoIndex
 from rag_fs.index.tokenizer import TokenizerOptions,tokenize
 from rag_fs.models import UserError,safe_path
@@ -53,5 +53,7 @@ class SearchIndex:
 
     def search(self,question,n:int=10):
         tokens=tokenize(question,self.keyword.options)
-        expanded=expand_query(tokens,self.lookup,self.typos)
+        general=general_words()
+        greeklish=question_language(question,self.lookup,general)=="greeklish"
+        expanded=expand_query(tokens,self.lookup,self.typos,None if greeklish else general)
         return self.keyword.search(expanded,n)#n is the number of anwsers

@@ -9,10 +9,19 @@ from rag_fs.config import Config,RetrievalConfig
 from rag_fs.eval.label import check_queries,load_queries
 from rag_fs.eval.relevance import relevant_chunks
 from rag_fs.eval.rows import HIT_K,file_row,result_row,way_of
+from rag_fs.index.greeklish import GreeklishLookup,drops,general_words,question_language
 from rag_fs.index.tokenizer import STOP_WORDS,normalize
 from rag_fs.models import Chunk,Document,Query,UserError
 from rag_fs.retrieve.retriever import Retriever
 from rag_fs.saved import load_documents
+
+GREP_SMALL=STOP_WORDS|{
+    "is","am","do","has","have","had","will","would","should","in","for","with","by","from","into","and","or","but",
+    "not","if","as","than","then","there","where","whose","it","its","this","that","these","those","he","she","they",
+    "we","us","our","their","his","her","any","some",
+    "ποτε","ποσο","ποση","ποσα","ποσοι","ποσεσ","ποιον","ωσ","εχουν","εχουμε","ειχε","ειχαν",
+    "pote","poso","posa","posoi"
+}
 
 def load_questions(config:Config,split:str)->tuple[list[Query],list[Document]]:
     path=Path(config.eval.queries)
@@ -81,7 +90,15 @@ def evaluate(queries:list[Query],right:dict[str,set[str]],searches:list,chunk_st
 
 def grep_words(question:str)->list[str]:
     words=re.findall(r"\w+(?:\S*\w)?",question.lower())
-    return [word for word in dict.fromkeys(words) if normalize(word) not in STOP_WORDS]
+    lookup=GreeklishLookup({},near=False)
+    general=general_words()
+    greeklish=question_language(question,lookup,general)=="greeklish"
+    out=[]
+    for word in dict.fromkeys(words):
+        norm=normalize(word)
+        if norm not in GREP_SMALL and not drops(norm,lookup,None if greeklish else general):
+            out.append(word)
+    return out
 
 def grep_rows(queries:list[Query],documents:list[Document])->list[dict]:
     words={query.qid:grep_words(query.text) for query in queries}#question and word to search

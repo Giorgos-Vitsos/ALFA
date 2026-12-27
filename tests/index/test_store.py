@@ -58,6 +58,20 @@ def test_build_answers(index, question, first):
     assert ask(index, question)[0][0] == first
 
 
+# these sound like μας, των, το and σαν, and the search used to throw them away
+@pytest.mark.parametrize("question, right", [("mass", "mass"), ("electron mass", "mass"), ("the mass of it", "mass"), ("Τι είναι mass;", "mass"),
+                                             ("town", "town"), ("two", "two"), ("san francisco", "san")])
+def test_common_english_words_are_searched(question, right):
+    texts = {"mass": "the mass of a thing", "town": "a small town", "two": "two dogs", "san": "a trip to san francisco"}
+    found = SearchIndex.build([chunk(name, text, f"{name}.txt") for name, text in texts.items()]).search(question)
+    assert [name for name, _ in found] == [right]
+
+
+def test_small_words_of_a_greeklish_question_are_not_searched():
+    index = SearchIndex.build([*CHUNKS, chunk("trip", "san francisco, mass", "trip.txt")])
+    assert [name for name, _ in index.search("san ptyxiakh mou pou einai h mass")] == ["thesis"]
+
+
 # greeklish and typos need in how many chunks each word is (df), not its column: the most common word comes first
 def test_build_uses_the_frequencies():
     index = SearchIndex.build([chunk("1", "model πωλη"), chunk("2", "model πωλη"), chunk("3", "modem πολη")])

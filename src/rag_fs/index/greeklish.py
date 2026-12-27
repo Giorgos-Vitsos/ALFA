@@ -107,7 +107,7 @@ def latin_keys(word: str) -> set[str]:
         keys = [k + o for k in keys for o in options][:MAX_KEYS]
     return {single(k) for k in keys}
 
-def expand_query(tokens:list[str],lookup:GreeklishLookup,typos:TypoIndex|None=None)-> list[list[str]]:
+def expand_query(tokens:list[str],lookup:GreeklishLookup,typos:TypoIndex|None=None,general:"GeneralWords|None"=None)-> list[list[str]]:
     out=[]
     for token in tokens:
         if not is_latin(token):#already greek or num
@@ -116,7 +116,7 @@ def expand_query(tokens:list[str],lookup:GreeklishLookup,typos:TypoIndex|None=No
                 group.extend(typos.near(token))
             out.append(group)                    
             continue
-        if lookup.is_small(token):#too small to care
+        if drops(token,lookup,general):#too small to care
             continue
         group=[]
         if token not in SHORT_FORMS:
@@ -192,6 +192,11 @@ class GeneralWords:
     def common_english(self,word:str)->bool:
         return self.english_rank.get(word,COMMON_ENGLISH+1)<=COMMON_ENGLISH
 
+def drops(word:str,lookup:GreeklishLookup,general:GeneralWords|None=None)->bool:
+    if general is not None and len(word)>1 and general.common_english(word):
+        return False
+    return lookup.is_small(word)
+
 @cache
 def general_words()->GeneralWords:
     return GeneralWords(load_wordlist(WORDLISTS/"el_50k.txt"),load_wordlist(WORDLISTS/"en_50k.txt"))
@@ -206,7 +211,8 @@ def question_language(question:str,lookup:GreeklishLookup,general:GeneralWords)-
         small=lookup.is_small(word)#a small greek word written in latin
         english_small=word in STOP_WORDS
         if small and not english_small:
-            greek+=1
+            if drops(word,lookup,general):
+                greek+=1
         elif english_small and not small:
             english+=1
         elif not small:#a normal word
@@ -248,7 +254,7 @@ def greek_question(question:str,lookup: GreeklishLookup,general:GeneralWords|Non
     if language=="english":
         return question
     if language=="unknown":
-        return files_question(question,lookup)
+        return files_question(question,lookup,general)
     out=[]
     starts=True
     for part in question.split():
@@ -294,7 +300,7 @@ def greek_sentence(question:str,lookup:GreeklishLookup,general:GeneralWords)->st
         starts=bool(re.search(r"[,.;?!:]$",part))
     return " ".join(out)
 
-def files_question(question:str,lookup: GreeklishLookup)->str:#only with the words of the files
+def files_question(question:str,lookup: GreeklishLookup,general:GeneralWords|None=None)->str:#only with the words of the files
     out=[]
     changed_flag=False
     for part in question.split():
@@ -304,7 +310,7 @@ def files_question(question:str,lookup: GreeklishLookup)->str:#only with the wor
         elif word in SHORT_FORMS and SHORT_FORMS[word] not in STOP_WORDS:#abreviation
             out.append(SHORT_FORMS[word])
             changed_flag=True
-        elif lookup.is_small(word):
+        elif drops(word,lookup,general):
             out.append(None)
         else:
             similars=lookup.to_greek(word)
