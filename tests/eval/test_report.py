@@ -1,9 +1,9 @@
 # the tables that alfa eval, compare and tune print
 import re
 
-from helpers.evals import BM25, grep_row, HYBRID_R, row, two_ways
+from helpers.evals import BM25, GREP, grep_row, HYBRID_R, row, timed, two_ways
 from rag_fs.eval.compare import join_runs, MIN_TOPICS, pair_to_base
-from rag_fs.eval.report import print_comparison, print_failures, print_summary, print_tuning
+from rag_fs.eval.report import print_comparison, print_failures, print_summary, print_times, print_tuning
 from rag_fs.eval.rows import LOST
 
 
@@ -65,6 +65,25 @@ def test_the_names_of_the_failures(capsys):
     assert named == ["bm25, not found: q2, q4", "bm25, found low: q3", "hybrid+rerank, lost by rerank: q3",
                      "bm25, not found: q2", "bm25, found low: q3", "hybrid+rerank, lost by rerank: q3",
                      "bm25, not found: q4"]
+
+
+# ---------- alfa times ----------
+
+def test_the_table_of_times(capsys):
+    print_times([timed("q1", BM25, bm25=1.26, total=2.0), timed("q1", HYBRID_R, bm25=2.0, rerank=1234.5, total=1300.0), timed("q1", GREP),
+                 timed("q2", BM25, bm25=3.0, total=4.0), timed("q2", HYBRID_R, bm25=2.0, rerank=1000.5, total=1100.0), timed("q2", GREP)])
+    lines = [line for line in capsys.readouterr().out.splitlines() if line]
+    assert "2 questions" in lines[0] and "ms" in lines[0]
+    assert [line.split() for line in lines[1:7]] == [
+        ["way", "stage", "median", "p95"], ["bm25", "bm25", "2.1", "3.0"], ["bm25", "total", "3.0", "4.0"],
+        ["hybrid+rerank", "bm25", "2.0", "2.0"], ["hybrid+rerank", "rerank", "1117.5", "1234.5"], ["hybrid+rerank", "total", "1200.0", "1300.0"]]
+    assert len({len(line) for line in lines[1:7]}) == 1     # the numbers end under their names
+    assert len(lines) == 8 and lines[7].startswith("p95") and "95%" in lines[7]
+
+
+def test_the_times_of_one_question(capsys):
+    print_times([timed("q1", BM25, total=2.0)])
+    assert "1 question," in capsys.readouterr().out
 
 
 # ---------- alfa compare ----------

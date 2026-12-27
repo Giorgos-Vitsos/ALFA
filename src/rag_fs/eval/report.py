@@ -1,5 +1,5 @@
 from statistics import mean
-from rag_fs.eval.compare import MIN_TOPICS,between,change,compare,failures,means,pairs,split_by
+from rag_fs.eval.compare import MIN_TOPICS,between,change,compare,failures,means,pairs,split_by,times
 from rag_fs.eval.rows import HIT_K,K,LOST,METRICS,pair_name,way_name,way_of
 from rag_fs.eval.run import summary
 from rag_fs.models import TYPES
@@ -112,6 +112,16 @@ def print_failures(rows:list[dict],column:str,names:bool=False)->None:
             for place,qids in line["lost"].items():
                 if qids:
                     print(f"    {way_name(line['way'])}, {place}: {', '.join(qids)}")
+
+def print_times(rows:list[dict])->None:
+    questions=count(rows,"qid")
+    print(f"{questions} question{'' if questions==1 else 's'}, times in ms")
+    print()
+    print(f"{'way':<16}{'stage':<14}{'median':>10}{'p95':>10}")
+    for line in times(rows):
+        print(f"{way_name(line['way']):<16}{line['stage']:<14}{show_number(line['median'],'ms'):>10}{show_number(line['p95'],'ms'):>10}")
+    print()
+    print("p95: 95% of the searches were at least this fast")
 
 def by_setting(rows:list[dict])->dict[str,list[dict]]:
     parts={}

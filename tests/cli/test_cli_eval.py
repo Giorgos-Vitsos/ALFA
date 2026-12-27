@@ -79,6 +79,8 @@ def test_grep_next_to_the_rest(evals, here, capsys):
         (q, "1", "1.0", "", "", "", "clean") for q in ("q001", "q002")]
     path = here / "out" / "results" / "a.csv"
     assert "2 questions" in run(capsys, "compare", path).out and "grep" not in run(capsys, "failures", path).out
+    slow = run(capsys, "times", path).out
+    assert "2 questions" in slow and "embed_query" in slow and "hybrid+rerank" in slow and "grep" not in slow
 
 
 def test_bm25_needs_no_model(words, here, capsys):

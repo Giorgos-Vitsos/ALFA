@@ -16,14 +16,18 @@ pair_to_base(rows, metric) -> list of (a, b)  like pairs, but each way with itse
 compare and between take pair_to_base in the place of pairs: compare(parts, metric, pair_to_base)
 
 failures(parts) -> list of dict               group, way, questions, lost: {each place of LOST: list of qid}
+
+times(rows) -> list of dict                   way, stage, questions, median, p95: one line for each stage of each way
+    the ways as they are in the rows, the stages as they are in STAGES, a stage that never ran has no line
+    p95 is a time that was really measured: at least 95% of the searches were that fast or faster
 """
 import random
 from statistics import mean
 
 import pytest
 
-from helpers.evals import ALL, BM25, BM25_R, DENSE, DENSE_R, GREP, grep_row, HYBRID, HYBRID_R, row, two_ways
-from rag_fs.eval.compare import between, compare, failures, join_runs, means, MIN_TOPICS, pair_to_base, pairs, SEED, split_by, ways
+from helpers.evals import ALL, BM25, BM25_R, DENSE, DENSE_R, GREP, grep_row, HYBRID, HYBRID_R, row, timed, two_ways
+from rag_fs.eval.compare import between, compare, failures, join_runs, means, MIN_TOPICS, pair_to_base, pairs, SEED, split_by, times, ways
 from rag_fs.eval.rows import LOST
 from rag_fs.eval.stats import bootstrap, holm, interaction, wilcoxon_test
 from rag_fs.models import UserError
@@ -354,3 +358,51 @@ def test_grep_is_not_in_the_failures():
 def test_no_failures():
     line, = failures({"all": [row("1", HYBRID, 1.0)]})
     assert line["lost"] == {place: [] for place in LOST}
+
+
+# ---------- times ----------
+
+def test_times_by_hand():
+    rows = [timed("1", BM25, bm25=2.0, total=3.0), timed("1", HYBRID_R, bm25=2.0, embed_query=9.0, dense=1.0, fusion=0.5, rerank=80.0, total=95.0),
+            timed("2", BM25, bm25=6.0, total=9.0), timed("2", HYBRID_R, bm25=4.0, embed_query=7.0, dense=3.0, fusion=0.5, rerank=60.0, total=75.0),
+            timed("3", BM25, bm25=1.0, total=2.0)]
+    assert times(rows) == [
+        {"way": BM25, "stage": "bm25", "questions": 3, "median": 2.0, "p95": 6.0},
+        {"way": BM25, "stage": "total", "questions": 3, "median": 3.0, "p95": 9.0},
+        {"way": HYBRID_R, "stage": "bm25", "questions": 2, "median": 3.0, "p95": 4.0},
+        {"way": HYBRID_R, "stage": "embed_query", "questions": 2, "median": 8.0, "p95": 9.0},
+        {"way": HYBRID_R, "stage": "dense", "questions": 2, "median": 2.0, "p95": 3.0},
+        {"way": HYBRID_R, "stage": "fusion", "questions": 2, "median": 0.5, "p95": 0.5},
+        {"way": HYBRID_R, "stage": "rerank", "questions": 2, "median": 70.0, "p95": 80.0},
+        {"way": HYBRID_R, "stage": "total", "questions": 2, "median": 85.0, "p95": 95.0}]
+
+
+# the times are 1, 2, 3... ms, so p95 is also how many searches were that fast
+@pytest.mark.parametrize("count, p95", [(1, 1), (2, 2), (10, 10), (19, 19), (20, 19), (21, 20), (40, 38), (60, 57), (97, 93), (100, 95), (1000, 950)])
+def test_p95(count, p95):
+    numbers = list(range(1, count + 1))
+    random.Random(1).shuffle(numbers)
+    line, = times([timed(str(n), BM25, total=float(n)) for n in numbers])
+    assert (line["questions"], line["median"], line["p95"]) == (count, (count + 1) / 2, p95)
+
+
+def test_one_slow_search_does_not_move_the_median():
+    line, = times([timed(str(i), DENSE, total=9000.0 if i == 7 else 10.0) for i in range(10)])
+    assert (line["median"], line["p95"]) == (10.0, 9000.0)
+
+
+# zero is a time, empty is not
+def test_only_what_was_measured_counts():
+    rows = [timed("1", BM25, bm25=0.0, total=4.0), timed("2", BM25, total=2.0), timed("3", BM25, bm25=0.0, total=6.0)]
+    assert [(line["stage"], line["questions"], line["median"]) for line in times(rows)] == [("bm25", 2, 0.0), ("total", 3, 4.0)]
+
+
+def test_grep_has_no_times():
+    assert times([grep_row("1") | timed("1", GREP)]) == []
+    assert {line["way"] for line in times([timed("1", BM25, total=1.0), timed("1", GREP)])} == {BM25}
+
+
+def test_times_do_not_change_the_rows():
+    rows = [timed(str(n), BM25, total=float(n)) for n in (3, 1, 2)]
+    times(rows)
+    assert [r["ms_total"] for r in rows] == [3.0, 1.0, 2.0]

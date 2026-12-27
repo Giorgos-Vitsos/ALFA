@@ -1,7 +1,8 @@
+import math
 from itertools import combinations
 from pathlib import Path
-from statistics import mean
-from rag_fs.eval.rows import GROUPS,LOST,METRICS,load_rows,lost_at,pair_name,way_name,way_of
+from statistics import mean,median
+from rag_fs.eval.rows import GROUPS,LOST,METRICS,STAGES,load_rows,lost_at,pair_name,way_name,way_of
 from rag_fs.eval.stats import bootstrap,differences,holm,interaction,mcnemar,wilcoxon_test
 from rag_fs.config import MODES,Config
 from rag_fs.models import TYPES,UserError
@@ -167,4 +168,20 @@ def failures(parts:dict[str,list[dict]])->list[dict]:
                 if place is not None:#none means didnt get lost
                     lost[place].append(row["qid"])
             lines.append({"group":group,"way":way,"questions":questions,"lost":lost})
+    return lines
+
+def times(rows:list[dict])->list[dict]:
+    lines=[]
+    for way in ways(rows,"ms"):
+        for stage in STAGES:
+            numbers=[]
+            for row in rows:
+                ms=row[f"ms_{stage}"]
+                if way_of(row)==way and ms is not None:#none means it didnt run
+                    numbers.append(ms)
+            if not numbers:
+                continue
+            numbers.sort()
+            p95=math.ceil(len(numbers)*95/100)
+            lines.append({"way":way,"stage":stage,"questions":len(numbers),"median":median(numbers),"p95":numbers[p95-1]})
     return lines

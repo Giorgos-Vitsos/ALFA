@@ -102,6 +102,8 @@ def build_parser()->argparse.ArgumentParser:
     failures_cmd.add_argument("results",type=Path,help="the csv that eval saved")
     failures_cmd.add_argument("--by",choices=list(GROUPS),default="type",help="how to group the questions, without it by type")
     failures_cmd.add_argument("--list",action="store_true",default=False,help="also print which questions failed")
+    times_cmd=add("times",run_times,"read the results of eval and show how long every stage of the search takes",config=False)
+    times_cmd.add_argument("results",type=Path,help="the csv that eval saved")
     return parser
 
 def add_ways(cmd:argparse.ArgumentParser)->None:
@@ -497,6 +499,12 @@ def run_failures(args:argparse.Namespace)->None:
     from rag_fs.eval.report import print_failures
 
     print_failures(load_results(args.results),GROUPS[args.by],args.list)
+
+def run_times(args:argparse.Namespace)->None:
+    from rag_fs.eval.compare import load_results
+    from rag_fs.eval.report import print_times
+
+    print_times(load_results(args.results))
 
 def stats_line(name:str,stats:dict)->str:
     words=stats["words"]

@@ -1,4 +1,4 @@
-# alfa compare and alfa failures: they read the csv of alfa eval, and say which way is better and where the answers were lost
+# alfa compare, failures and times: they read the csv of alfa eval, and say which way is better, where the answers were lost and what is slow
 import pytest
 
 from helpers.cli import cli, fails, loaded_after, run
@@ -201,3 +201,21 @@ def test_failures_of_a_file_that_is_not_results(lost, tmp_path, capsys):
     assert "alfa eval" in fails(capsys, "failures", lost.with_suffix(".yaml"))
     assert "nothing.csv" in fails(capsys, "failures", tmp_path / "nothing.csv")
     assert "invalid choice" in fails(capsys, "failures", lost, "--by", "color")
+
+
+# ---------- alfa times ----------
+
+def test_times(results, capsys):
+    before = {path: path.read_bytes() for path in results.parent.iterdir()}
+    out, err = run(capsys, "times", results)
+    lines = [line.split() for line in out.splitlines()]
+    assert "24 questions" in out and err == ""
+    for line in (["bm25", "bm25", "1.0", "1.0"], ["bm25", "total", "5.0", "5.0"], ["hybrid", "total", "5.0", "5.0"]):
+        assert lines.count(line) == 1
+    assert "rerank" not in out and "None" not in out       # it never ran, so its cells in the csv are empty
+    assert {path: path.read_bytes() for path in results.parent.iterdir()} == before
+
+
+def test_times_of_a_file_that_is_not_results(results, tmp_path, capsys):
+    assert "alfa eval" in fails(capsys, "times", results.with_suffix(".yaml"))
+    assert "nothing.csv" in fails(capsys, "times", tmp_path / "nothing.csv")
