@@ -12,8 +12,10 @@ Fewer than MIN_TOPICS topics: no line at all.
 
 Two runs (two csv), for example with another chunker:
 join_runs(rows, base) -> rows                 the rows of both, the mode of the base ones starts with "base "
-pair_to_base(rows, metric) -> list of (a, b)     like pairs, but each way with itself in the base: (hybrid, base hybrid)
+pair_to_base(rows, metric) -> list of (a, b)  like pairs, but each way with itself in the base: (hybrid, base hybrid)
 compare and between take pair_to_base in the place of pairs: compare(parts, metric, pair_to_base)
+
+failures(parts) -> list of dict               group, way, questions, lost: {each place of LOST: list of qid}
 """
 import random
 from statistics import mean
@@ -21,7 +23,8 @@ from statistics import mean
 import pytest
 
 from helpers.evals import ALL, BM25, BM25_R, DENSE, DENSE_R, HYBRID, HYBRID_R, row, two_ways
-from rag_fs.eval.compare import between, compare, join_runs, means, MIN_TOPICS, pair_to_base, pairs, SEED, split_by, ways
+from rag_fs.eval.compare import between, compare, failures, join_runs, means, MIN_TOPICS, pair_to_base, pairs, SEED, split_by, ways
+from rag_fs.eval.rows import LOST
 from rag_fs.eval.stats import bootstrap, holm, interaction, wilcoxon_test
 from rag_fs.models import UserError
 
@@ -292,3 +295,30 @@ def test_same_tables_every_time():
     assert compare(parts, "mrr") == compare(parts, "mrr") and means(parts, "mrr") == means(parts, "mrr")
     for line in means(parts, "mrr"):
         assert line["mean"] == pytest.approx(mean(r["rr"] for r in rows if (r["mode"], r["rerank"]) == line["way"]))
+
+
+# ---------- failures ----------
+
+def lost(qid, way, pool_rank, **more):
+    return row(qid, way, 0.0, recall=int(pool_rank is not None), pool_rank=pool_rank, **more)
+
+
+def test_failures_by_hand():
+    rows = [row("1", BM25, 1.0), lost("2", BM25, None), lost("3", BM25, 9.0), lost("4", BM25, None),
+            row("1", BM25_R, 0.5), lost("2", BM25_R, None), lost("3", BM25_R, 9.0), lost("4", BM25_R, 2.0)]
+    assert failures({"all": rows}) == [
+        {"group": "all", "way": BM25, "questions": 4, "lost": {"not found": ["2", "4"], "found low": ["3"], "lost by rerank": []}},
+        {"group": "all", "way": BM25_R, "questions": 4, "lost": {"not found": ["2"], "found low": ["3"], "lost by rerank": ["4"]}}]
+
+
+# these are counts and not averages: a small group is shown too
+def test_failures_of_every_group():
+    rows = [lost("1", BM25, None, quality="flagged"), row("2", BM25, 1.0), row("3", BM25, 1.0), lost("3", DENSE, 7.0)]
+    lines = failures({"all": rows} | split_by(rows, "quality"))
+    assert [(line["group"], line["way"], line["questions"], sum(map(len, line["lost"].values()))) for line in lines] == [
+        ("all", BM25, 3, 1), ("all", DENSE, 1, 1), ("clean", BM25, 2, 0), ("clean", DENSE, 1, 1), ("flagged", BM25, 1, 1)]
+
+
+def test_no_failures():
+    line, = failures({"all": [row("1", HYBRID, 1.0)]})
+    assert line["lost"] == {place: [] for place in LOST}

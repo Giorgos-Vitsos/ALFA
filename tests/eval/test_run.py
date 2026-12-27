@@ -1,4 +1,9 @@
-"""The parts of alfa eval that need no yaml: the right chunks, the searches, the averages, the saved files."""
+"""The parts of alfa eval that need no yaml: the right chunks, the searches, the averages, the saved files.
+
+answer_files(queries, documents) -> {qid: {"quality": ..., "file_type": ...}}
+    quality     "clean" if at least one file with the answer has no quality_reasons, else "flagged"
+    file_type   the extension of the files with the answer, "mixed" if they have more than one
+"""
 import csv
 from dataclasses import replace
 from pathlib import Path
@@ -6,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from rag_fs.config import Config, CorpusConfig, LLMConfig, RetrievalConfig, load_config
-from rag_fs.eval.run import evaluate, right_chunks, save_run, summary
+from rag_fs.eval.run import answer_files, evaluate, right_chunks, save_run, summary
 from rag_fs.models import Chunk, Document, GoldSpan, Hit, Query, RetrievalResult
 
 TEXT = "The rent is 450 euro. The lease ends in June. The cat is called Moka."
@@ -54,6 +59,40 @@ def test_chunks_of_an_older_text():
 def test_other_files_are_not_checked():
     chunks = [*CHUNKS, chunk("x", 0, 5, "gone.txt", "hello")]
     assert right_chunks([query("q1", "450 euro")], chunks, DOCS) == {"q1": {"rent"}}
+
+
+# ---------- answer_files ----------
+
+def file(path, status="ok", text=TEXT):
+    return replace(doc(path, text), ext=Path(path).suffix, parse_status=status)
+
+
+def asked(qid, *paths):
+    return replace(query(qid, "Moka"), gold=[query(qid, "Moka", path).gold[0] for path in paths])
+
+
+FILES = [file("a.pdf"), file("b.pdf"), file("scan.pdf", "ocr"), file("photo.jpg", "ocr"), file("c.docx"),
+         file("bad.txt", text=TEXT + " \ufffd\ufffd"), file("other.pdf", text=None)]
+
+
+@pytest.mark.parametrize("paths, quality, file_type", [
+    (["a.pdf"], "clean", ".pdf"),
+    (["a.pdf", "b.pdf"], "clean", ".pdf"),
+    (["scan.pdf"], "flagged", ".pdf"),
+    (["bad.txt"], "flagged", ".txt"),                  # read without ocr, but with broken letters
+    (["scan.pdf", "photo.jpg"], "flagged", "mixed"),
+    (["scan.pdf", "c.docx"], "clean", "mixed"),        # the search can find the clean copy
+    (["c.docx", "scan.pdf"], "clean", "mixed"),
+    (["a.pdf", "scan.pdf"], "clean", ".pdf")])
+def test_the_files_of_the_answer(paths, quality, file_type):
+    assert answer_files([asked("q1", *paths)], FILES) == {"q1": {"quality": quality, "file_type": file_type}}
+
+
+# other.pdf has no text: only the files of the answers are read, the corpus has thousands
+def test_every_question_has_its_own_files():
+    found = answer_files([asked("q1", "a.pdf"), asked("q2", "photo.jpg"), asked("q3", "a.pdf")], FILES)
+    assert {qid: tuple(about.values()) for qid, about in found.items()} == {
+        "q1": ("clean", ".pdf"), "q2": ("flagged", ".jpg"), "q3": ("clean", ".pdf")}
 
 
 # ---------- evaluate ----------

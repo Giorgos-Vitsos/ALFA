@@ -1,7 +1,7 @@
 from itertools import combinations
 from pathlib import Path
 from statistics import mean
-from rag_fs.eval.rows import GROUPS,METRICS,load_rows,pair_name,way_name,way_of
+from rag_fs.eval.rows import GROUPS,LOST,METRICS,load_rows,lost_at,pair_name,way_name,way_of
 from rag_fs.eval.stats import bootstrap,differences,holm,interaction,mcnemar,wilcoxon_test
 from rag_fs.config import MODES,Config
 from rag_fs.models import TYPES,UserError
@@ -148,3 +148,19 @@ def pair_to_base(rows:list[dict],metric:str)->list[tuple]:
         if not mode.startswith(BASE):
             wanted.append(((mode,rerank),(BASE+mode,rerank)))
     return wanted
+
+def failures(parts:dict[str,list[dict]])->list[dict]:
+    lines=[]
+    for group,rows in parts.items():
+        for way in ways(rows,"mrr"):
+            lost={place:[] for place in LOST}#makes a dict with an empty list to fill for each
+            questions=0
+            for row in rows:
+                if way_of(row)!=way:
+                    continue
+                questions+=1
+                place=lost_at(row)
+                if place is not None:#none means didnt get lost
+                    lost[place].append(row["qid"])
+            lines.append({"group":group,"way":way,"questions":questions,"lost":lost})
+    return lines

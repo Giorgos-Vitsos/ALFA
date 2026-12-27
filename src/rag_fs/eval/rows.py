@@ -7,7 +7,8 @@ K=5#how many resuts the metric counts
 HIT_K=f"hit_{K}"
 STAGES=("bm25","embed_query","dense","fusion","rerank","total")#timed parts
 QUERY_COLUMNS=("qid","topic_id","split","evidence_type","language","key_term_loc")
-TEXT_COLUMNS=QUERY_COLUMNS+("chunk_strategy","mode")
+FILE_COLUMNS=("quality","file_type")
+TEXT_COLUMNS=QUERY_COLUMNS+FILE_COLUMNS+("chunk_strategy","mode")
 METRICS={
     "recall":("recall","mcnemar",False),
     "hit@1":("hit_1","mcnemar",False),
@@ -17,7 +18,8 @@ METRICS={
     "ndcg":("ndcg","wilcoxon",False),
     "ms":("ms_total",None,False),
 }
-GROUPS={"type":"evidence_type","language":"language","key-term":"key_term_loc"}
+GROUPS={"type":"evidence_type","language":"language","key-term":"key_term_loc","quality":"quality","file-type":"file_type"}
+LOST=("not found","found low","lost by rerank")
 
 def first_rank(found:list[str],relevant:set[str])->int|None:
     for i,id in enumerate(found,start=1):
@@ -46,6 +48,15 @@ def result_row(query:Query,relevant:set[str],result:RetrievalResult,chunk_strate
     for stage in STAGES:
         row[f"ms_{stage}"]=result.timings.get(stage)
     return row
+
+def lost_at(row:dict)->str|None:
+    if row[HIT_K]:
+        return None
+    if row["pool_rank"] is None:
+        return "not found"
+    if row["pool_rank"]<=K:
+        return "lost by rerank"
+    return "found low"
 
 def load_rows(path:Path)->list[dict]:
     out=[]

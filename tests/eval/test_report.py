@@ -3,7 +3,8 @@ import re
 
 from helpers.evals import BM25, HYBRID_R, row, two_ways
 from rag_fs.eval.compare import join_runs, MIN_TOPICS, pair_to_base
-from rag_fs.eval.report import print_comparison, print_summary, print_tuning
+from rag_fs.eval.report import print_comparison, print_failures, print_summary, print_tuning
+from rag_fs.eval.rows import LOST
 
 
 # ---------- alfa eval ----------
@@ -21,6 +22,38 @@ def test_the_table_of_every_type(capsys):
 def test_nothing_in_the_pool_has_no_mrr_if_found(capsys):
     print_summary([row("1", BM25, 0.0, recall=0)], 30)
     assert capsys.readouterr().out.splitlines()[3].split() == ["bm25", "0.000", "0.000", "0.000", "0.000", "-", "0.000", "10.0"]
+
+
+# ---------- alfa failures ----------
+
+LOW = dict(rr=0.0, pool_rank=8.0)
+NONE = dict(rr=0.0, recall=0)
+FAILED = [row("q1", BM25, 1.0), row("q2", BM25, **NONE), row("q3", BM25, **LOW), row("q4", BM25, kind="lexical", **NONE),
+          row("q1", HYBRID_R, 1.0), row("q2", HYBRID_R, 1.0), row("q3", HYBRID_R, 0.0), row("q4", HYBRID_R, 0.5, kind="lexical")]
+
+
+def test_the_table_of_failures(capsys):
+    print_failures(FAILED, "evidence_type")
+    out = capsys.readouterr().out
+    lines = [line.split() for line in out.splitlines() if line.startswith(("all,", "prose,", "lexical,", "bm25 ", "hybrid+rerank "))]
+    assert lines == [
+        ["all,", "4", "questions", "failed", "not", "found", "found", "low", "lost", "by", "rerank"],
+        ["bm25", "3", "(75%)", "2", "1", "0"], ["hybrid+rerank", "1", "(25%)", "0", "0", "1"],
+        ["prose,", "3", "questions", "failed", "not", "found", "found", "low", "lost", "by", "rerank"],
+        ["bm25", "2", "(67%)", "1", "1", "0"], ["hybrid+rerank", "1", "(33%)", "0", "0", "1"],
+        ["lexical,", "1", "question", "failed", "not", "found", "found", "low", "lost", "by", "rerank"],
+        ["bm25", "1", "(100%)", "1", "0", "0"], ["hybrid+rerank", "0", "(0%)", "0", "0", "0"]]
+    assert "q2" not in out
+
+
+# to open them one by one: which questions, only where there are some
+def test_the_names_of_the_failures(capsys):
+    print_failures(FAILED, "evidence_type", True)
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    named = [line for line in lines if any(f", {place}:" in line for place in LOST)]
+    assert named == ["bm25, not found: q2, q4", "bm25, found low: q3", "hybrid+rerank, lost by rerank: q3",
+                     "bm25, not found: q2", "bm25, found low: q3", "hybrid+rerank, lost by rerank: q3",
+                     "bm25, not found: q4"]
 
 
 # ---------- alfa compare ----------

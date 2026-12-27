@@ -98,6 +98,10 @@ def build_parser()->argparse.ArgumentParser:
     compare_cmd.add_argument("--base",type=Path,default=None,help="an older csv of eval, to see what changed since then")
     compare_cmd.add_argument("--metric",choices=list(METRICS),default="mrr",help="without it, mrr")
     compare_cmd.add_argument("--by",choices=list(GROUPS),default="type",help="how to group the questions, without it by type")
+    failures_cmd=add("failures",run_failures,"read the results of eval and show where the right text was lost",config=False)
+    failures_cmd.add_argument("results",type=Path,help="the csv that eval saved")
+    failures_cmd.add_argument("--by",choices=list(GROUPS),default="type",help="how to group the questions, without it by type")
+    failures_cmd.add_argument("--list",action="store_true",default=False,help="also print which questions failed")
     return parser
 
 def add_ways(cmd:argparse.ArgumentParser)->None:
@@ -405,7 +409,7 @@ def run_label(args:argparse.Namespace)->None:
 
 def run_eval(args:argparse.Namespace)->None:
     from rag_fs.eval.report import print_summary
-    from rag_fs.eval.run import all_ways,evaluate,load_questions,right_chunks,run_files,save_run
+    from rag_fs.eval.run import all_ways,answer_files,evaluate,load_questions,right_chunks,run_files,save_run
 
     config=args.config
     strategy=config.chunking.strategy
@@ -432,6 +436,8 @@ def run_eval(args:argparse.Namespace)->None:
         print("the test questions are for the final numbers: run them once, after the settings are chosen")
     rows=evaluate(queries,right,searches,strategy,progress=progress("searched","questions"))
     end_progress()
+    files=answer_files(queries,docs)
+    rows=[{**row,**files[row["qid"]]} for row in rows]
     notes=[f"alfa eval, {datetime.now():%Y-%m-%d %H:%M}",f"split {args.split}, {about}",
         f"sha256 of the questions {file_sha256(config.eval.queries)}",f"sha256 of the chunks {file_sha256(chunks_path(config))}"]
     path=save_run(rows,config,config.eval.results,name,notes)
@@ -483,6 +489,12 @@ def run_compare(args:argparse.Namespace)->None:
         choose=pair_to_base
         print(f"{args.results.name} minus {args.base.name}")
     print_comparison(rows,args.metric,GROUPS[args.by],choose)
+
+def run_failures(args:argparse.Namespace)->None:
+    from rag_fs.eval.compare import load_results
+    from rag_fs.eval.report import print_failures
+
+    print_failures(load_results(args.results),GROUPS[args.by],args.list)
 
 def stats_line(name:str,stats:dict)->str:
     words=stats["words"]

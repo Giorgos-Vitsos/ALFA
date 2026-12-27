@@ -10,7 +10,7 @@ from helpers.cli_evals import add_questions, BM25, nothing_saved, QUERIES, rows,
 from rag_fs.config import load_config
 from rag_fs.eval.label import load_queries
 from rag_fs.ingest.file_scanner import file_sha256
-from rag_fs.models import save_jsonl
+from rag_fs.models import Document, load_jsonl, save_jsonl
 
 
 def make(here, capsys, queries=QUERIES, texts=TEXTS, models=MODELS2, retrieval="  pool_size: 30\n", embed=True):
@@ -76,9 +76,22 @@ def test_bm25_needs_no_model(words, here, capsys):
     assert [r["qid"] for r in rows(here)] == ["q001", "q002"]
 
 
+# pandas comes with quality_reasons, it is not a model
 def test_bm25_is_light(words):
     code = "from rag_fs.cli import main\nmain(['eval', sys.argv[1], '--mode', 'bm25', '--no-rerank'])"
-    assert loaded_after(["sentence_transformers", "torch", "pandas", "rag_fs.ingest.pipeline"], code, words) == "[]"
+    assert loaded_after(["sentence_transformers", "torch", "rag_fs.ingest.pipeline"], code, words) == "[]"
+
+
+# what the files of the answers are like, for alfa failures and alfa compare --by quality
+def test_the_files_of_the_answers(words, here, capsys):
+    path = here / "documents.jsonl"
+    docs = [replace(doc, ext=".jpg", parse_status="ocr") if doc.file_path.name == "cat.txt" else doc for doc in load_jsonl(Document, path)]
+    save_jsonl(docs, path)
+    run(capsys, "eval", words, *BM25, "--name", "a")
+    found = rows(here)
+    assert [(r["qid"], r["quality"], r["file_type"]) for r in found] == [("q001", "clean", ".txt"), ("q002", "flagged", ".jpg")]
+    out = run(capsys, "failures", here / "out" / "results" / "a.csv", "--by", "quality").out
+    assert "clean, 1 question " in out and "flagged, 1 question " in out
 
 
 # ---------- what is printed ----------

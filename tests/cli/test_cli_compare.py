@@ -1,4 +1,4 @@
-# alfa compare: reads the csv of alfa eval and says which way of searching is better
+# alfa compare and alfa failures: they read the csv of alfa eval, and say which way is better and where the answers were lost
 import pytest
 
 from helpers.cli import cli, fails, loaded_after, run
@@ -10,6 +10,7 @@ from rag_fs.eval.run import save_run
 def row(i, mode, rerank, rr, kind):
     return {"qid": f"q{i:03}", "topic_id": f"t{i // 2:02}", "split": "dev", "evidence_type": kind, "language": "el" if i % 2 else "en",
             "key_term_loc": "content" if kind == "lexical" else None, "chunk_strategy": "content_aware", "mode": mode, "rerank": rerank,
+            "quality": "clean" if i % 3 else "flagged", "file_type": ".pdf" if i % 4 else "mixed",
             "recall": 1, "hit_1": int(rr == 1), "hit_5": int(rr > 0), "rr": rr, "ndcg": rr, "pool_rank": 1, "final_rank": 1,
             "ms_bm25": 1.0, "ms_embed_query": None, "ms_dense": None, "ms_fusion": None, "ms_rerank": None, "ms_total": 5.0}
 
@@ -137,3 +138,43 @@ def test_loads_no_models(results):
 # scipy.stats is slow to load: the other commands should not wait for it
 def test_the_statistics_load_only_here():
     assert loaded_after(["scipy.stats", "rag_fs.eval.compare"], "import rag_fs.cli") == "[]"
+
+
+# ---------- alfa failures ----------
+
+@pytest.fixture
+def lost(tmp_path):
+    rows = []
+    for i in range(12):
+        kind = "lexical" if i % 2 else "prose"
+        rows += [row(i, "bm25", 0, 1.0, kind), row(i, "bm25", 1, 0.0 if i == 4 else 1.0, kind)]
+    rows[2] |= {"rr": 0.0, "hit_5": 0, "recall": 0, "pool_rank": None}
+    return save_run(rows, Config(), tmp_path / "results", "try", [])
+
+
+def test_failures(lost, capsys):
+    before = {path: path.read_bytes() for path in lost.parent.iterdir()}
+    out, err = run(capsys, "failures", lost)
+    lines = [line.split() for line in out.splitlines()]
+    assert ["bm25", "1", "(8%)", "1", "0", "0"] in lines and ["bm25+rerank", "1", "(8%)", "0", "0", "1"] in lines
+    assert "prose, 6 questions" in out and "lexical, 6 questions" in out and "q001" not in out and err == ""
+    assert {path: path.read_bytes() for path in lost.parent.iterdir()} == before
+
+
+def test_failures_list(lost, capsys):
+    out, _ = run(capsys, "failures", lost, "--list")
+    assert "bm25, not found: q001" in out and "bm25+rerank, lost by rerank: q004" in out
+
+
+@pytest.mark.parametrize("by, groups", [("type", ["prose", "lexical"]), ("language", ["el", "en"]), ("key-term", ["content"]),
+                                        ("quality", ["clean", "flagged"]), ("file-type", [".pdf", "mixed"])])
+def test_failures_by(lost, capsys, by, groups):
+    out, _ = run(capsys, "failures", lost, "--by", by)
+    titles = [line.split(",")[0] for line in out.splitlines() if " questions " in line and "failed" in line]
+    assert titles == ["all", *groups] and set(GROUPS) == {"type", "language", "key-term", "quality", "file-type"}
+
+
+def test_failures_of_a_file_that_is_not_results(lost, tmp_path, capsys):
+    assert "alfa eval" in fails(capsys, "failures", lost.with_suffix(".yaml"))
+    assert "nothing.csv" in fails(capsys, "failures", tmp_path / "nothing.csv")
+    assert "invalid choice" in fails(capsys, "failures", lost, "--by", "color")

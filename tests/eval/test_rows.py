@@ -5,6 +5,12 @@ result_row(query, relevant, result, chunk_strategy) -> dict, column name -> valu
     relevant   set with the chunk_id of the right chunks
     result     what Retriever.search gave back
     recall looks at the whole pool, everything else at the first 5 of final
+
+lost_at(row) -> one of LOST, or None when the right chunk is in the first 5
+    not found        it is not in the pool at all
+    lost by rerank   it was in the first 5 of the pool, and the reranker took it out
+    found low        it is in the pool, but it was never in the first 5
+FILE_COLUMNS: what alfa eval adds about the files of the answer (answer_files in run.py)
 """
 import csv
 import inspect
@@ -17,7 +23,7 @@ import pytest
 from helpers.cases import cases
 from rag_fs.config import Config
 from rag_fs.eval.compare import TESTS
-from rag_fs.eval.rows import GROUPS, K, load_rows, METRICS, QUERY_COLUMNS, result_row, TEXT_COLUMNS
+from rag_fs.eval.rows import FILE_COLUMNS, GROUPS, K, load_rows, LOST, lost_at, METRICS, QUERY_COLUMNS, result_row, TEXT_COLUMNS
 from rag_fs.eval.run import save_run
 from rag_fs.eval.stats import mcnemar, wilcoxon_test
 from rag_fs.models import GoldSpan, Hit, Query, RetrievalResult
@@ -62,7 +68,9 @@ def test_the_question_is_copied():
 # load_rows keeps as text exactly the columns that are text, every other one is a number
 def test_the_text_columns():
     line = row("abcde", "a", timings={name: 1.0 for name in ("bm25", "total")})
-    assert set(TEXT_COLUMNS) == {name for name, value in line.items() if isinstance(value, str)} and set(QUERY_COLUMNS) < set(TEXT_COLUMNS)
+    texts = {name for name, value in line.items() if isinstance(value, str)}
+    assert set(TEXT_COLUMNS) == texts | set(FILE_COLUMNS) and set(QUERY_COLUMNS) < set(TEXT_COLUMNS)
+    assert FILE_COLUMNS == ("quality", "file_type")
 
 
 def test_no_key_term():
@@ -141,6 +149,40 @@ def test_rerank_is_what_really_ran(timings, expected):
     assert row("abcde", "a", timings=timings)["rerank"] == expected
 
 
+# ---------- where the answer was lost ----------
+
+BEFORE, AFTER = {"bm25": 1.0, "total": 1.0}, {"bm25": 1.0, "rerank": 5.0, "total": 6.0}
+
+
+@cases("pool, relevant, final, expected", {
+    "first": ("abcdefg", "a", None, None),
+    "fifth": ("abcdefg", "e", None, None),
+    "sixth": ("abcdefg", "f", None, "found low"),
+    "not in the pool": ("abcdefg", "z", None, "not found"),
+    "the search found nothing": ("", "z", None, "not found"),
+    "the reranker lifts it": ("abcdefgh", "h", "habcd", None),
+    "the reranker leaves it fifth": ("abcdefgh", "a", "bcdea", None),
+    "the reranker takes out the first": ("abcdefgh", "a", "bcdef", "lost by rerank"),
+    "the reranker takes out the fifth": ("abcdefgh", "e", "abcdf", "lost by rerank"),
+    "sixth, and the reranker does not lift it": ("abcdefgh", "f", "abcde", "found low"),
+    "not in the pool, with the reranker": ("abcdefgh", "z", "hgfed", "not found"),
+    "two right, the reranker takes out one": ("abcdefgh", "ab", "bcdef", None),
+    "two right, only the best counts": ("abcdefgh", "ch", "abdef", "lost by rerank"),
+})
+def test_lost_at(pool, relevant, final, expected):
+    assert lost_at(row(pool, relevant, final=final, timings=AFTER if final else BEFORE)) == expected
+
+
+# with a top_k of 10 a chunk in place 7 has a final_rank, but it is still out of the first 5
+def test_lost_at_with_top_k_of_10():
+    assert lost_at(row("abcdefghij", "g", final="abcdefghij", timings=BEFORE)) == "found low"
+    assert lost_at(row("abcdefghij", "a", final="bcdefgahij", timings=AFTER)) == "lost by rerank"
+
+
+def test_lost_has_every_place():
+    assert LOST == ("not found", "found low", "lost by rerank")
+
+
 # ---------- mistakes and use ----------
 
 def test_no_right_chunk_is_a_data_problem_and_names_the_question():
@@ -176,7 +218,7 @@ def test_every_timing_of_the_retriever_has_a_column():
 # ---------- the metrics and the groups of alfa compare ----------
 
 def test_the_metrics_look_at_columns_of_the_csv():
-    assert {column for column, _, _ in METRICS.values()} <= set(COLUMNS) and set(GROUPS.values()) <= set(COLUMNS)
+    assert {column for column, _, _ in METRICS.values()} <= set(COLUMNS) and set(GROUPS.values()) <= set(COLUMNS) | set(FILE_COLUMNS)
     assert f"hit@{K}" in METRICS
 
 
@@ -213,3 +255,12 @@ def test_numbers_are_numbers_and_text_is_text(saved):
     assert first["rr"] + 1 == 1.5 and first["ms_total"] == 2.0
     assert first["ms_rerank"] is None and second["final_rank"] is None
     assert (first["mode"], first["rerank"]) == ("bm25", 0) and first["qid"] == "q001"
+
+
+# an empty place in the csv is None and a number is 6.0, and it still says the same
+def test_lost_at_after_the_csv(tmp_path):
+    lines = [row("abcdefg", "f") | {"quality": "clean", "file_type": ".pdf"}, row("abcdefg", "z") | {"quality": "flagged", "file_type": "mixed"},
+             row("abcdefg", "a") | {"quality": "clean", "file_type": ".7z"}]
+    loaded = load_rows(save_run(lines, Config(), tmp_path, "try", []))
+    assert [lost_at(line) for line in loaded] == ["found low", "not found", None]
+    assert [(line["quality"], line["file_type"]) for line in loaded] == [("clean", ".pdf"), ("flagged", "mixed"), ("clean", ".7z")]

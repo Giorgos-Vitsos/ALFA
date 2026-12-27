@@ -1,6 +1,6 @@
 from statistics import mean
-from rag_fs.eval.compare import MIN_TOPICS,between,change,compare,means,pairs,split_by
-from rag_fs.eval.rows import HIT_K,K,METRICS,pair_name,way_name,way_of
+from rag_fs.eval.compare import MIN_TOPICS,between,change,compare,failures,means,pairs,split_by
+from rag_fs.eval.rows import HIT_K,K,LOST,METRICS,pair_name,way_name,way_of
 from rag_fs.eval.run import summary
 from rag_fs.models import TYPES
 
@@ -94,6 +94,23 @@ def print_between(lines:list[dict],metric:str)->None:
     for line in lines:
         name=f"{line['first']} - {line['second']}: {line['what']}"
         print(f"{name:<54}{show_number(line['mean'],metric,True)+' '+show_range(line,metric,True):>30}")
+
+def print_failures(rows:list[dict],column:str,names:bool=False)->None:
+    print(f"failed: the right text is not in the first {K}")
+    group=None
+    for line in failures({"all":rows}|split_by(rows,column)):
+        if line["group"]!=group:
+            group=line["group"]
+            print()
+            title=f"{group}, {line['questions']} question{'' if line['questions']==1 else 's'}"
+            print(f"{title:<30}{'failed':>14}"+"".join(f"{place:>16}" for place in LOST))
+        failed=sum(len(qids) for qids in line["lost"].values())
+        share=f"{failed} ({failed/line['questions']:.0%})"
+        print(f"{way_name(line['way']):<30}{share:>14}"+"".join(f"{len(qids):>16}" for qids in line["lost"].values()))
+        if names:
+            for place,qids in line["lost"].items():
+                if qids:
+                    print(f"    {way_name(line['way'])}, {place}: {', '.join(qids)}")
 
 def by_setting(rows:list[dict])->dict[str,list[dict]]:
     parts={}

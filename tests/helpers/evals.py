@@ -8,8 +8,9 @@ ALL = [BM25, BM25_R, DENSE, DENSE_R, HYBRID, HYBRID_R]
 
 def row(qid, way, rr=0.0, topic=None, kind="prose", recall=1, **more):
     return {"qid": qid, "topic_id": topic or "t" + qid, "evidence_type": kind, "language": "en", "key_term_loc": "",
+            "quality": "clean", "file_type": ".pdf",
             "mode": way[0], "rerank": float(way[1]), "recall": recall, "rr": rr, "hit_1": float(rr == 1), "hit_5": float(rr > 0),
-            "ndcg": rr, "ms_total": 10.0} | more
+            "ndcg": rr, "pool_rank": 1.0 if recall else None, "ms_total": 10.0} | more
 
 
 # one topic for each number of a, b has the other numbers

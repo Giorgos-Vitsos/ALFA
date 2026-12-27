@@ -53,6 +53,18 @@ def right_chunks(queries:list[Query],chunks:list[Chunk],documents:list[Document]
         raise UserError(f"no chunk has the answer of {', '.join(lost)}")
     return right
 
+def answer_files(queries:list[Query],documents:list[Document])->dict[str,dict]:
+    from rag_fs.ingest.quality import quality_reasons
+
+    by_path={doc.file_path:doc for doc in documents}
+    about={}
+    for query in queries:
+        docs=[by_path[gold.file_path] for gold in query.gold]
+        clean=any(not quality_reasons(doc) for doc in docs)
+        types={doc.ext for doc in docs}
+        about[query.qid]={"quality":"clean" if clean else "flagged","file_type":types.pop() if len(types)==1 else "mixed"}
+    return about
+
 def evaluate(queries:list[Query],right:dict[str,set[str]],searches:list,chunk_strategy:str,progress=None)->list[dict]:#searches: (mode,retriever)
     for mode,retriever in searches:
         retriever.search(queries[0].text,mode)#we throw those searches is just to activate each once
