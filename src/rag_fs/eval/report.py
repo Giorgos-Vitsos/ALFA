@@ -15,15 +15,16 @@ def print_table(title:str,rows:list[dict],pool_size:int)->None:
     count=len({row["qid"] for row in rows})
     print()
     print(f"{title}, {count} question{'' if count==1 else 's'}")
-    names=[f"recall@{pool_size}","hit@1",f"hit@{K}",f"mrr@{K}","mrr if found",f"ndcg@{K}","ms"]
-    print(f"{'':<16}"+"".join(f"{name:>14}" for name in names))
+    names=[f"recall@{pool_size}","hit@1",f"hit@{K}",f"mrr@{K}","mrr if found",f"ndcg@{K}","file hit@1",f"file hit@{K}",f"file mrr@{K}","ms"]
+    widths=[max(len(name),6)+3 for name in names]
+    print(f"{'':<16}"+"".join(f"{name:>{width}}" for name,width in zip(names,widths)))
     for line in summary(rows):
         way=way_name(way_of(line)," + ")
         numbers=[]
-        for key in ("recall","hit_1",HIT_K,"mrr","mrr_found","ndcg"):
+        for key in ("recall","hit_1",HIT_K,"mrr","mrr_found","ndcg","file_hit_1",f"file_{HIT_K}","file_mrr"):
             numbers.append("-" if line[key] is None else f"{line[key]:.3f}")
-        numbers.append(f"{line['ms']:.1f}")
-        print(f"{way:<16}"+"".join(f"{number:>14}" for number in numbers))
+        numbers.append("-" if line["ms"] is None else f"{line['ms']:.1f}")
+        print(f"{way:<16}"+"".join(f"{number:>{width}}" for number,width in zip(numbers,widths)))
 
 def show_number(number:float,metric:str,sign:bool=False)->str:
     digits=1 if metric=="ms" else 3

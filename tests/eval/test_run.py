@@ -3,6 +3,11 @@
 answer_files(queries, documents) -> {qid: {"quality": ..., "file_type": ...}}
     quality     "clean" if at least one file with the answer has no quality_reasons, else "flagged"
     file_type   the extension of the files with the answer, "mixed" if they have more than one
+
+grep_words(question) -> the words a person would give to grep: no stop words, small letters, each one once
+grep_rows(queries, documents) -> one line of the csv for each question
+    the files with the most different words of the question first, then the ones with the most matches, then by name
+    a word is found inside other words too, as grep does
 """
 import csv
 from dataclasses import replace
@@ -11,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from rag_fs.config import Config, CorpusConfig, LLMConfig, RetrievalConfig, load_config
-from rag_fs.eval.run import answer_files, evaluate, right_chunks, save_run, summary
+from rag_fs.eval.run import answer_files, evaluate, grep_rows, grep_words, right_chunks, save_run, summary
 from rag_fs.models import Chunk, Document, GoldSpan, Hit, Query, RetrievalResult
 
 TEXT = "The rent is 450 euro. The lease ends in June. The cat is called Moka."
@@ -135,10 +140,66 @@ def test_progress():
     assert seen == [(1, 2), (2, 2)]
 
 
+# ---------- grep ----------
+
+@pytest.mark.parametrize("question, words", [
+    ("How much is the rent?", ["much", "is", "rent"]),
+    ("rent RENT Rent", ["rent"]),
+    ("what does (foo_bar.py) do?", ["foo_bar.py", "do"]),
+    ("what's 256-bit?", ["what's", "256-bit"]),
+    ("Πότε είναι η προθεσμία;", ["πότε", "προθεσμία"]),
+    ("the of a ?!", [])])
+def test_the_words_for_grep(question, words):
+    assert grep_words(question) == words
+
+
+# the place of the right file, from its mrr: 1, 2, 3... and None when it is not there
+def place(question, right, **texts):
+    docs = [doc(f"{name}.txt", text) for name, text in texts.items()]
+    asked = Query("q1", "t1", "prose", "dev", question, [GoldSpan(Path(f"{right}.txt"), 0, 1, "x", "sha")], "me")
+    (line,) = grep_rows([asked], docs)
+    return round(1 / line["file_rr"]) if line["file_rr"] else None
+
+
+@pytest.mark.parametrize("right, expected", [("both", 1), ("many", 2), ("few", 3), ("none", None)])
+def test_different_words_first_then_matches(right, expected):
+    assert place("rent flat", right, few="the rent", many="rent rent rent rent", none="a cat", both="rent of the flat") == expected
+
+
+def test_the_same_matches_go_by_name():
+    assert place("rent", "b", c="rent", b="rent", a="rent") == 2
+
+
+@pytest.mark.parametrize("question, text", [("RENT", "the rent"), ("rent", "THE RENT"), ("rent", "parents"), ("προθεσμία", "ΠΡΟΘΕΣΜΊΑ")])
+def test_grep_finds_big_and_small_letters_and_parts_of_words(question, text):
+    assert place(question, "a", a=text) == 1
+
+
+# real grep does not know that these are the same
+def test_grep_does_not_know_accents():
+    assert place("προθεσμια", "a", a="η προθεσμία") is None
+
+
+# a point is a point and not any letter
+def test_grep_takes_the_words_as_they_are():
+    assert place("a.c?", "a", a="abc") is None and place("a.c?", "a", a="see a.c") == 1
+
+
+def test_a_question_with_only_stop_words_finds_nothing():
+    assert place("what are the", "a", a="what are the") is None
+
+
+def test_every_question_has_its_own_files_in_grep():
+    queries = [replace(query("q1", "Moka"), text="moka"), replace(query("q2", "Moka", "other.txt"), text="electricity")]
+    lines = grep_rows(queries, [doc(), doc("other.txt", "electricity"), doc("empty.txt", "")])
+    assert [(r["qid"], r["mode"], r["rerank"], r["file_hit_1"], r["rr"]) for r in lines] == [("q1", "grep", 0, 1, None), ("q2", "grep", 0, 1, None)]
+
+
 # ---------- summary ----------
 
 def row(mode="bm25", rerank=0, recall=1, hit_1=0, hit_5=1, rr=0.5, ndcg=0.5, ms=10.0):
-    return {"mode": mode, "rerank": rerank, "recall": recall, "hit_1": hit_1, "hit_5": hit_5, "rr": rr, "ndcg": ndcg, "ms_total": ms}
+    return {"mode": mode, "rerank": rerank, "recall": recall, "hit_1": hit_1, "hit_5": hit_5, "rr": rr, "ndcg": ndcg, "ms_total": ms,
+            "file_hit_1": hit_5, "file_hit_5": 1, "file_rr": ndcg}
 
 
 def test_averages_by_hand():
@@ -150,6 +211,17 @@ def test_averages_by_hand():
     assert line["mrr"] == pytest.approx(1.5 / 4) and line["ndcg"] == pytest.approx(0.4)
     assert line["mrr_found"] == pytest.approx(1.5 / 3)     # only the 3 that reached the pool
     assert line["ms"] == 25.0                              # the middle, one slow question does not move it
+
+
+# where nothing was measured there is no average: not zero
+def test_averages_of_grep():
+    empty = dict.fromkeys(["recall", "hit_1", "hit_5", "rr", "ndcg", "ms_total"])
+    grep = [row("grep") | empty | {"file_rr": rr, "file_hit_1": int(rr == 1)} for rr in (1, 0.5, 0, 0.5)]
+    first, second = summary([row(ndcg=1), *grep])
+    assert (first["file_hit_1"], first["file_hit_5"], first["file_mrr"], first["mrr"]) == (1, 1, 1, 0.5)
+    assert (second["mode"], second["questions"]) == ("grep", 4)
+    assert (second["file_hit_1"], second["file_hit_5"], second["file_mrr"]) == (0.25, 1, 0.5)
+    assert {second[name] for name in ("recall", "hit_1", "hit_5", "mrr", "mrr_found", "ndcg", "ms")} == {None}
 
 
 def test_nothing_reached_the_pool():

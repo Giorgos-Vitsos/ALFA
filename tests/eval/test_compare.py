@@ -22,7 +22,7 @@ from statistics import mean
 
 import pytest
 
-from helpers.evals import ALL, BM25, BM25_R, DENSE, DENSE_R, HYBRID, HYBRID_R, row, two_ways
+from helpers.evals import ALL, BM25, BM25_R, DENSE, DENSE_R, GREP, grep_row, HYBRID, HYBRID_R, row, two_ways
 from rag_fs.eval.compare import between, compare, failures, join_runs, means, MIN_TOPICS, pair_to_base, pairs, SEED, split_by, ways
 from rag_fs.eval.rows import LOST
 from rag_fs.eval.stats import bootstrap, holm, interaction, wilcoxon_test
@@ -56,6 +56,28 @@ def test_recall_when_everything_ran_with_the_reranker():
 @pytest.mark.parametrize("found, wanted", [([BM25], []), ([BM25, DENSE_R], []), ([DENSE, DENSE_R], [(DENSE_R, DENSE)])])
 def test_only_comparisons_that_ran(found, wanted):
     assert pairs([row("1", way) for way in found], "mrr") == wanted
+
+
+# grep has no chunks, so it is only in the metrics of files; it is what everything else is compared to
+def test_grep_is_only_in_the_metrics_of_files():
+    rows = [row("1", way) for way in ALL] + [grep_row("1")]
+    for metric in ("recall", "hit@1", "hit@5", "mrr", "mrr-found", "ndcg", "ms"):
+        assert GREP not in ways(rows, metric) and pairs(rows, metric) == pairs(rows[:-1], metric)
+    for metric in ("file-hit@1", "file-hit@5", "file-mrr"):
+        assert ways(rows, metric) == [*ALL, GREP]
+        found = pairs(rows, metric)
+        assert found[:9] == pairs(rows[:-1], "mrr") and set(found[9:]) == {(way, GREP) for way in ALL} and len(found) == 15
+
+
+def test_recall_with_grep_when_everything_ran_with_the_reranker():
+    assert ways([row("1", BM25_R), grep_row("1")], "recall") == [BM25_R]
+
+
+def test_compare_with_grep_by_hand():
+    rows = [row(str(i), BM25, 0.0, file_rr=1.0) for i in range(6)] + [grep_row(str(i), 0.25) for i in range(6)]
+    line, = compare({"all": rows}, "file-mrr")
+    assert (line["a"], line["b"], line["higher"], line["mean"]) == (BM25, GREP, 6, 0.75)
+    assert [(m["way"], m["mean"]) for m in means({"all": rows}, "file-mrr")] == [(BM25, 1), (GREP, 0.25)]
 
 
 # ---------- the groups ----------
@@ -251,6 +273,12 @@ def test_pair_to_base_recall_when_one_run_has_only_the_reranker():
     assert pair_to_base(rows, "recall") == [(BM25_R, base(BM25_R))]
 
 
+# grep does not depend on the settings: its zero would only make holm stricter
+def test_grep_is_not_compared_with_its_base():
+    rows = join_runs([row("1", BM25), grep_row("1")], [row("1", BM25), grep_row("1")])
+    assert pair_to_base(rows, "file-mrr") == [(BM25, base(BM25))]
+
+
 def test_compare_two_runs_by_hand():
     rows = join_runs(one_run(HYBRID, [1, 1, 1, 0.5, 0, 0]), one_run(HYBRID, [0.5, 0, 0, 1, 0, 0]))
     line, = compare({"all": rows}, "mrr", pair_to_base)
@@ -317,6 +345,10 @@ def test_failures_of_every_group():
     lines = failures({"all": rows} | split_by(rows, "quality"))
     assert [(line["group"], line["way"], line["questions"], sum(map(len, line["lost"].values()))) for line in lines] == [
         ("all", BM25, 3, 1), ("all", DENSE, 1, 1), ("clean", BM25, 2, 0), ("clean", DENSE, 1, 1), ("flagged", BM25, 1, 1)]
+
+
+def test_grep_is_not_in_the_failures():
+    assert [line["way"] for line in failures({"all": [row("1", BM25), grep_row("1")]})] == [BM25]
 
 
 def test_no_failures():

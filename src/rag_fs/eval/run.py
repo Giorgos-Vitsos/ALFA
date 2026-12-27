@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 from dataclasses import asdict,replace
 from pathlib import Path
 from statistics import mean,median
@@ -7,7 +8,8 @@ import yaml
 from rag_fs.config import Config,RetrievalConfig
 from rag_fs.eval.label import check_queries,load_queries
 from rag_fs.eval.relevance import relevant_chunks
-from rag_fs.eval.rows import HIT_K,result_row,way_of
+from rag_fs.eval.rows import HIT_K,file_row,result_row,way_of
+from rag_fs.index.tokenizer import STOP_WORDS,normalize
 from rag_fs.models import Chunk,Document,Query,UserError
 from rag_fs.retrieve.retriever import Retriever
 from rag_fs.saved import load_documents
@@ -77,24 +79,47 @@ def evaluate(queries:list[Query],right:dict[str,set[str]],searches:list,chunk_st
             progress(done,len(queries))
     return rows
 
+def grep_words(question:str)->list[str]:
+    words=re.findall(r"\w+(?:\S*\w)?",question.lower())
+    return [word for word in dict.fromkeys(words) if normalize(word) not in STOP_WORDS]
+
+def grep_rows(queries:list[Query],documents:list[Document])->list[dict]:
+    words={query.qid:grep_words(query.text) for query in queries}#question and word to search
+    every={word for asked in words.values() for word in asked}
+    found={query.qid:[] for query in queries}
+    for doc in documents:
+        text=doc.raw_text.lower()
+        counts={word:text.count(word) for word in every}
+        for qid,asked in words.items():
+            numbers=[counts[word] for word in asked if counts[word]]
+            if numbers:
+                found[qid].append((-len(numbers),-sum(numbers),doc.file_path))
+    return [file_row(query,[path for _,_,path in sorted(found[query.qid])],"grep") for query in queries]
+
+def average(rows:list[dict],column:str,middle=mean)->float|None:
+    numbers=[row[column] for row in rows if row[column] is not None]
+    return middle(numbers) if numbers else None
+
 def summary(rows:list[dict])->list[dict]:
     groups={}
     for row in rows:
         groups.setdefault(way_of(row),[]).append(row)
     lines=[]
     for (mode,rerank),group in groups.items():
-        found=[row["rr"] for row in group if row["recall"]]
         lines.append({
             "mode":mode,
             "rerank":rerank,
             "questions":len(group),
-            "recall":mean(row["recall"] for row in group),
-            "hit_1":mean(row["hit_1"] for row in group),
-            HIT_K:mean(row[HIT_K] for row in group),
-            "mrr":mean(row["rr"] for row in group),
-            "mrr_found":mean(found) if found else None,
-            "ndcg":mean(row["ndcg"] for row in group),
-            "ms":median(row["ms_total"] for row in group),
+            "recall":average(group,"recall"),
+            "hit_1":average(group,"hit_1"),
+            HIT_K:average(group,HIT_K),
+            "mrr":average(group,"rr"),
+            "mrr_found":average([row for row in group if row["recall"]],"rr"),
+            "ndcg":average(group,"ndcg"),
+            "file_hit_1":average(group,"file_hit_1"),
+            f"file_{HIT_K}":average(group,f"file_{HIT_K}"),
+            "file_mrr":average(group,"file_rr"),
+            "ms":average(group,"ms_total",median),
         })
     return lines
 

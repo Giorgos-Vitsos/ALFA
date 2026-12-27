@@ -82,7 +82,7 @@ def build_parser()->argparse.ArgumentParser:
     label_other.add_argument("--check",action="store_true",default=False,help="check that every answer is still in its place")
     label_other.add_argument("--split",action="store_true",default=False,help="put every topic in dev (to choose the settings) or test (for the final numbers)")
     label_other.add_argument("--delete",metavar="ID",default=None,help="delete a question, for example q012")
-    eval_cmd=add("eval",run_eval,"search the questions of label in every way and measure how often the answer is found")
+    eval_cmd=add("eval",run_eval,"search the questions of label in every way (without --mode also with grep) and measure how often the answer is found")
     eval_cmd.add_argument("--split",choices=["dev","test"],default="dev",help="dev to choose the settings, test only once for the final numbers")
     add_ways(eval_cmd)
     eval_cmd.add_argument("--name",default=None,help="name of the files with the results, without it the split and the time")
@@ -409,7 +409,7 @@ def run_label(args:argparse.Namespace)->None:
 
 def run_eval(args:argparse.Namespace)->None:
     from rag_fs.eval.report import print_summary
-    from rag_fs.eval.run import all_ways,answer_files,evaluate,load_questions,right_chunks,run_files,save_run
+    from rag_fs.eval.run import all_ways,answer_files,evaluate,grep_rows,load_questions,right_chunks,run_files,save_run
 
     config=args.config
     strategy=config.chunking.strategy
@@ -436,6 +436,8 @@ def run_eval(args:argparse.Namespace)->None:
         print("the test questions are for the final numbers: run them once, after the settings are chosen")
     rows=evaluate(queries,right,searches,strategy,progress=progress("searched","questions"))
     end_progress()
+    if args.mode is None:
+        rows+=grep_rows(queries,docs)
     files=answer_files(queries,docs)
     rows=[{**row,**files[row["qid"]]} for row in rows]
     notes=[f"alfa eval, {datetime.now():%Y-%m-%d %H:%M}",f"split {args.split}, {about}",

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from helpers.cli import cli, fails, loaded_after, MODELS2, run, setup
-from helpers.cli_evals import add_questions, BM25, nothing_saved, QUERIES, rows, TEXTS, WAYS, whole
+from helpers.cli_evals import add_questions, BM25, GREP, nothing_saved, QUERIES, rows, TEXTS, WAYS, whole
 from rag_fs.config import load_config
 from rag_fs.eval.label import load_queries
 from rag_fs.ingest.file_scanner import file_sha256
@@ -41,7 +41,7 @@ def words(here, capsys):
 def test_all_the_ways_on_dev(evals, here, capsys):
     run(capsys, "eval", evals)
     found = rows(here)
-    assert [(r["qid"], r["mode"], r["rerank"]) for r in found] == [(q, *way) for q in ("q001", "q002") for way in WAYS]
+    assert [(r["qid"], r["mode"], r["rerank"]) for r in found] == [(q, *way) for q in ("q001", "q002") for way in WAYS] + [(q, *GREP) for q in ("q001", "q002")]
     assert {r["split"] for r in found} == {"dev"}
     assert all(r["ms_rerank"] != "" if r["rerank"] == "1" else r["ms_rerank"] == "" for r in found)
 
@@ -63,12 +63,22 @@ def test_numbers_by_hand(evals, here, capsys):
 
 @pytest.mark.parametrize("flags, ways", [
     (["--mode", "dense"], [("dense", "0"), ("dense", "1")]),
-    (["--no-rerank"], [w for w in WAYS if w[1] == "0"]),
-    (["--rerank"], [w for w in WAYS if w[1] == "1"]),
+    (["--no-rerank"], [*[w for w in WAYS if w[1] == "0"], GREP]),
+    (["--rerank"], [*[w for w in WAYS if w[1] == "1"], GREP]),
     (["--mode", "hybrid", "--rerank"], [("hybrid", "1")])])
 def test_only_some_ways(evals, here, capsys, flags, ways):
     run(capsys, "eval", evals, *flags)
     assert [(r["mode"], r["rerank"]) for r in rows(here) if r["qid"] == "q001"] == ways
+
+
+# q001 asks "much is rent flat": the lease has 3 of them, bills 1; both are read from the saved file
+def test_grep_next_to_the_rest(evals, here, capsys):
+    run(capsys, "eval", evals, "--name", "a")
+    grep = [r for r in rows(here) if r["mode"] == "grep"]
+    assert [(r["qid"], r["file_hit_1"], r["file_rr"], r["rr"], r["recall"], r["ms_total"], r["quality"]) for r in grep] == [
+        (q, "1", "1.0", "", "", "", "clean") for q in ("q001", "q002")]
+    path = here / "out" / "results" / "a.csv"
+    assert "2 questions" in run(capsys, "compare", path).out and "grep" not in run(capsys, "failures", path).out
 
 
 def test_bm25_needs_no_model(words, here, capsys):
@@ -111,13 +121,14 @@ def test_the_averages_are_printed(words, here, capsys):
     out = run(capsys, "eval", words, *BM25).out
     assert "dev: 2 questions" in out and "4 chunks" in out
     assert table(out, "all, 2 questions")["bm25"][:6] == ["1.000"] * 6
+    assert table(out, "all, 2 questions")["bm25"][6:9] == ["1.000"] * 3
     assert set(table(out, "prose, 1 question")) == set(table(out, "lexical, 1 question")) == {"bm25"}
     assert "structured" not in out and str(Path("out/results")) in out
 
 
 def test_a_line_for_every_way(evals, capsys):
     out = run(capsys, "eval", evals).out
-    assert list(table(out, "all, 2 questions")) == ["bm25", "bm25 + rerank", "dense", "dense + rerank", "hybrid", "hybrid + rerank"]
+    assert list(table(out, "all, 2 questions")) == ["bm25", "bm25 + rerank", "dense", "dense + rerank", "hybrid", "hybrid + rerank", "grep"]
 
 
 # recall is about the pool, its size is a setting

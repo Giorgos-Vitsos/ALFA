@@ -10,6 +10,9 @@ lost_at(row) -> one of LOST, or None when the right chunk is in the first 5
     not found        it is not in the pool at all
     lost by rerank   it was in the first 5 of the pool, and the reranker took it out
     found low        it is in the pool, but it was never in the first 5
+file_hit_1, file_hit_5, file_rr: the same numbers for files, a file counts at the place of its first chunk
+    (only the files of the first 5 chunks, so another top_k does not change them)
+file_row(query, files, mode) -> the same columns for a search that finds files and has no chunks, like grep
 FILE_COLUMNS: what alfa eval adds about the files of the answer (answer_files in run.py)
 """
 import csv
@@ -23,7 +26,7 @@ import pytest
 from helpers.cases import cases
 from rag_fs.config import Config
 from rag_fs.eval.compare import TESTS
-from rag_fs.eval.rows import FILE_COLUMNS, GROUPS, K, load_rows, LOST, lost_at, METRICS, QUERY_COLUMNS, result_row, TEXT_COLUMNS
+from rag_fs.eval.rows import CHUNK_COLUMNS, FILE_COLUMNS, file_row, GROUPS, K, load_rows, LOST, lost_at, METRICS, QUERY_COLUMNS, result_row, TEXT_COLUMNS
 from rag_fs.eval.run import save_run
 from rag_fs.eval.stats import mcnemar, wilcoxon_test
 from rag_fs.models import GoldSpan, Hit, Query, RetrievalResult
@@ -32,7 +35,7 @@ from rag_fs.retrieve import retriever
 
 COLUMNS = ["qid", "topic_id", "split", "evidence_type", "language", "key_term_loc", "chunk_strategy", "mode", "rerank",
            "recall", "hit_1", "hit_5", "rr", "ndcg", "pool_rank", "final_rank",
-           "ms_bm25", "ms_embed_query", "ms_dense", "ms_fusion", "ms_rerank", "ms_total"]
+           "file_hit_1", "file_hit_5", "file_rr", "ms_bm25", "ms_embed_query", "ms_dense", "ms_fusion", "ms_rerank", "ms_total"]
 
 
 def query(**changes):
@@ -125,6 +128,63 @@ def test_top_k_of_10_still_counts_the_first_5():
 def test_yes_and_no_are_written_as_1_and_0():
     line = row("abcde", "b")
     assert [str(line[name]) for name in ("rerank", "recall", "hit_1", "hit_5")] == ["0", "1", "0", "1"]
+
+
+# ---------- the same for files ----------
+
+# one letter per chunk, the letter is its file
+def files(found, *right, final=None):
+    pool = [Hit(f"{path}#{i}", Path(path), 1.0) for i, path in enumerate(found)]
+    result = RetrievalResult("?", "bm25", pool, pool[:5] if final is None else [pool[i] for i in final], {"total": 1.0})
+    asked = query(gold=[GoldSpan(Path(path), 0, 10, "x" * 10, "sha") for path in right])
+    line = result_row(asked, {"none of them"}, result, "naive")
+    return line["file_hit_1"], line["file_hit_5"], line["file_rr"]
+
+
+@cases("found, right, expected", {
+    "first": ("abc", "a", (1, 1, 1)),
+    "two chunks of one file are one place": ("aab", "b", (0, 1, 1 / 2)),
+    "the file comes back later": ("aba", "b", (0, 1, 1 / 2)),
+    "its second chunk does not count": ("abbb", "b", (0, 1, 1 / 2)),
+    "fifth": ("abcde", "e", (0, 1, 1 / 5)),
+    "not there": ("abcde", "z", (0, 0, 0)),
+    "nothing found": ("", "a", (0, 0, 0)),
+    "two copies, the first that is found": ("xba", "ab", (0, 1, 1 / 2)),
+})
+def test_the_place_of_the_right_file(found, right, expected):
+    assert files(found, *right) == pytest.approx(expected)
+
+
+# the file is right and the chunk is not: the person opens the right file
+def test_the_right_file_with_the_wrong_chunk():
+    line = row("abcde", "z")
+    assert (line["hit_5"], line["file_hit_5"], line["file_rr"]) == (0, 1, 1)
+
+
+# top_k 10: b is the second file, but its chunk is the sixth
+def test_the_files_of_the_first_5_chunks():
+    assert files("aaaaab", "b", final=range(6)) == (0, 0, 0)
+
+
+def test_the_files_come_from_the_order_of_the_reranker():
+    assert files("abcdefg", "g", final=[6, 0, 1, 2, 3]) == (1, 1, 1)
+    assert files("abcdefg", "a", final=[1, 2, 3, 4, 5]) == (0, 0, 0)
+
+
+def test_a_search_that_finds_files():
+    line = file_row(query(), [Path("b.txt"), Path("a.txt")], "grep")
+    assert list(line) == COLUMNS
+    assert [line[name] for name in COLUMNS[:6]] == ["q001", "t01", "dev", "lexical", "en", "content"]
+    assert (line["mode"], line["rerank"], line["file_hit_1"], line["file_hit_5"], line["file_rr"]) == ("grep", 0, 0, 1, 0.5)
+    assert {line[name] for name in COLUMNS if name in CHUNK_COLUMNS or name.startswith("ms_")} == {None}   # not zero
+
+
+@cases("place, expected", {"fifth": (5, (0, 1, 1 / 5)), "sixth": (6, (0, 0, 0))})
+def test_only_the_first_5_files_count(place, expected):
+    found = [Path(f"{i}.txt") for i in range(1, 9)]
+    found[place - 1] = Path("a.txt")
+    line = file_row(query(), found, "grep")
+    assert (line["file_hit_1"], line["file_hit_5"], line["file_rr"]) == pytest.approx(expected)
 
 
 # ---------- time ----------
@@ -226,7 +286,8 @@ def test_the_metrics_look_at_columns_of_the_csv():
 def test_every_metric_has_the_right_test():
     tests = {name: test and TESTS[test] for name, (_, test, _) in METRICS.items()}
     assert tests == {"recall": mcnemar, "hit@1": mcnemar, "hit@5": mcnemar, "mrr": wilcoxon_test,
-                     "mrr-found": wilcoxon_test, "ndcg": wilcoxon_test, "ms": None}
+                     "mrr-found": wilcoxon_test, "ndcg": wilcoxon_test, "ms": None,
+                     "file-hit@1": mcnemar, "file-hit@5": mcnemar, "file-mrr": wilcoxon_test}
 
 
 # ---------- load_rows ----------

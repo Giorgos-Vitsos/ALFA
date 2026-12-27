@@ -24,7 +24,8 @@ def load_results(path:Path)->list[dict]:
     return rows
 
 def ways(rows:list[dict],metric:str)->list[tuple]:
-    found=list(dict.fromkeys(way_of(row) for row in rows))
+    column=METRICS[metric][0]
+    found=list(dict.fromkeys(way_of(row) for row in rows if row[column] is not None))
     if metric=="recall":
         first=min(rerank for _,rerank in found)
         found=[way for way in found if way[1]==first]
@@ -37,6 +38,9 @@ def pairs(rows:list[dict],metric:str)->list[tuple]:
             wanted.append(((a,rerank),(b,rerank)))
     for mode in MODES:
         wanted.append(((mode,1),(mode,0)))
+    for rerank in (0,1):
+        for mode in MODES:
+            wanted.append(((mode,rerank),("grep",0)))
     found=ways(rows,metric)
     return [(a,b) for a,b in wanted if a in found and b in found]#only the ones we have data about
 
@@ -145,7 +149,7 @@ def join_runs(rows_new:list[dict],rows_base:list[dict])->list[dict]:
 def pair_to_base(rows:list[dict],metric:str)->list[tuple]:
     wanted=[]
     for mode,rerank in ways(rows,metric):
-        if not mode.startswith(BASE):
+        if mode in MODES:
             wanted.append(((mode,rerank),(BASE+mode,rerank)))
     return wanted
 
@@ -154,7 +158,7 @@ def failures(parts:dict[str,list[dict]])->list[dict]:
     for group,rows in parts.items():
         for way in ways(rows,"mrr"):
             lost={place:[] for place in LOST}#makes a dict with an empty list to fill for each
-            questions=0
+            questions=0#to know which question is it
             for row in rows:
                 if way_of(row)!=way:
                     continue

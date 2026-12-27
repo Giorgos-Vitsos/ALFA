@@ -11,6 +11,8 @@ TEXTS = {"home/lease.txt": "The rent of the flat is 450 euro every month.",
          "old/bills.txt": "The electricity of the flat was 80 euro in March."}
 WAYS = [("bm25", "0"), ("bm25", "1"), ("dense", "0"), ("dense", "1"), ("hybrid", "0"), ("hybrid", "1")]
 
+GREP = ("grep", "0")  # it runs last, when no --mode was asked
+
 
 def doc(path, text):
     return Document(Path(path), "root_0", ".txt", text, 0.0, "prose", "ok", f"sha of {path}")

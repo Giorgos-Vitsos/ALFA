@@ -12,6 +12,7 @@ def row(i, mode, rerank, rr, kind):
             "key_term_loc": "content" if kind == "lexical" else None, "chunk_strategy": "content_aware", "mode": mode, "rerank": rerank,
             "quality": "clean" if i % 3 else "flagged", "file_type": ".pdf" if i % 4 else "mixed",
             "recall": 1, "hit_1": int(rr == 1), "hit_5": int(rr > 0), "rr": rr, "ndcg": rr, "pool_rank": 1, "final_rank": 1,
+            "file_hit_1": int(rr == 1), "file_hit_5": int(rr > 0), "file_rr": rr,
             "ms_bm25": 1.0, "ms_embed_query": None, "ms_dense": None, "ms_fusion": None, "ms_rerank": None, "ms_total": 5.0}
 
 
@@ -41,6 +42,28 @@ def test_the_file_does_not_change(results, capsys):
 def test_every_metric_and_group(results, capsys, metric, by):
     out, _ = run(capsys, "compare", results, "--metric", metric, "--by", by)
     assert metric in out and "nan" not in out and "None" not in out
+
+
+# the rows of grep, with empty places in the csv where the others have numbers
+@pytest.fixture
+def with_grep(results):
+    rows = load_rows(results)
+    empty = dict.fromkeys(["recall", "hit_1", "hit_5", "rr", "ndcg", "pool_rank", "final_rank", "ms_bm25", "ms_total"])
+    rows += [r | empty | {"mode": "grep", "chunk_strategy": None, "file_rr": 0.25} for r in rows if r["mode"] == "bm25"]
+    return save_run(rows, Config(), results.parent, "grep", [])
+
+
+@pytest.mark.parametrize("metric", list(METRICS))
+def test_grep_only_where_files_are_measured(with_grep, capsys, metric):
+    out, _ = run(capsys, "compare", with_grep, "--metric", metric)
+    assert ("hybrid vs grep" in out) == ("bm25 vs grep" in out) == metric.startswith("file-")
+    assert "nan" not in out and "None" not in out
+
+
+def test_grep_by_hand(with_grep, capsys):
+    out, _ = run(capsys, "compare", with_grep, "--metric", "file-mrr")
+    line = next(line for line in out.splitlines() if line.startswith("bm25 vs grep"))
+    assert "+0.250 (+0.250 to +0.250)" in line
 
 
 def test_by_language(results, capsys):

@@ -1,7 +1,7 @@
 # the tables that alfa eval, compare and tune print
 import re
 
-from helpers.evals import BM25, HYBRID_R, row, two_ways
+from helpers.evals import BM25, grep_row, HYBRID_R, row, two_ways
 from rag_fs.eval.compare import join_runs, MIN_TOPICS, pair_to_base
 from rag_fs.eval.report import print_comparison, print_failures, print_summary, print_tuning
 from rag_fs.eval.rows import LOST
@@ -15,13 +15,24 @@ def test_the_table_of_every_type(capsys):
     lines = [line for line in capsys.readouterr().out.splitlines() if line]
     assert [line for line in lines if "question" in line] == ["all, 3 questions", "prose, 2 questions", "lexical, 1 question"]
     assert lines[1].split("  ")[-1].strip() == "ms" and "recall@30" in lines[1] and "hit@5" in lines[1]
-    assert lines[2].split() == ["bm25", "0.500", "0.500", "0.500", "0.500", "1.000", "0.500", "10.0"]
-    assert lines[3].split() == ["bm25", "+", "rerank", "1.000", "0.000", "1.000", "0.500", "0.500", "0.500", "10.0"]
+    assert lines[2].split() == ["bm25", "0.500", "0.500", "0.500", "0.500", "1.000", "0.500", "0.500", "0.500", "0.500", "10.0"]
+    assert lines[3].split() == ["bm25", "+", "rerank", "1.000", "0.000", "1.000", "0.500", "0.500", "0.500", "0.000", "1.000", "0.500", "10.0"]
 
 
 def test_nothing_in_the_pool_has_no_mrr_if_found(capsys):
     print_summary([row("1", BM25, 0.0, recall=0)], 30)
-    assert capsys.readouterr().out.splitlines()[3].split() == ["bm25", "0.000", "0.000", "0.000", "0.000", "-", "0.000", "10.0"]
+    assert capsys.readouterr().out.splitlines()[3].split() == ["bm25", "0.000", "0.000", "0.000", "0.000", "-", "0.000", "0.000", "0.000", "0.000", "10.0"]
+
+
+# every number is under its name, and grep has only the numbers of files
+def test_the_columns_of_the_table(capsys):
+    print_summary([row("1", BM25, 0.0, file_rr=0.5, ms_total=12345.6), grep_row("1", 1.0)], 100)
+    head, first, grep = capsys.readouterr().out.splitlines()[2:5]
+    names = ["recall@100", "hit@1", "hit@5", "mrr@5", "mrr if found", "ndcg@5", "file hit@1", "file hit@5", "file mrr@5", "ms"]
+    assert re.split(r"\s{2,}", head.strip()) == names
+    ends = [head.index(name) + len(name) for name in names]
+    assert [m.end() for m in re.finditer(r"\S+", first)][1:] == [m.end() for m in re.finditer(r"\S+", grep)][1:] == ends
+    assert first.split()[-2:] == ["0.500", "12345.6"] and grep.split() == ["grep", *["-"] * 6, "1.000", "1.000", "1.000", "-"]
 
 
 # ---------- alfa failures ----------
