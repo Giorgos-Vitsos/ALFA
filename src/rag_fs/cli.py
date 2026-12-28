@@ -67,7 +67,6 @@ def build_parser()->argparse.ArgumentParser:
     verify_cmd.add_argument("--list",action="store_true",default=False,help="also print which files changed")
     add("index",run_index,"build the search index from the chunks")
     add("embed",run_embed,"make the vectors of the chunks for the dense search")
-    add("sizes",run_sizes,"show how big the saved files are")
     search_cmd=add("search",run_search,"find the chunks that match a question")
     search_cmd.add_argument("question",nargs="*")
     search_cmd.add_argument("-n",type=int,default=None,help="how many results, without it top_k of the yaml")
@@ -83,7 +82,7 @@ def build_parser()->argparse.ArgumentParser:
     label_other.add_argument("--check",action="store_true",default=False,help="check that every answer is still in its place")
     label_other.add_argument("--split",action="store_true",default=False,help="put every topic in dev (to choose the settings) or test (for the final numbers)")
     label_other.add_argument("--delete",metavar="ID",default=None,help="delete a question, for example q012")
-    eval_cmd=add("eval",run_eval,"search the questions of label in every way (without --mode also with grep) and measure how often the answer is found")
+    eval_cmd=add("eval",run_eval,"search the questions of label in every way (without --mode also with grep), measure how often the answer is found and write the report")
     eval_cmd.add_argument("--split",choices=["dev","test"],default="dev",help="dev to choose the settings, test only once for the final numbers")
     add_ways(eval_cmd)
     eval_cmd.add_argument("--name",default=None,help="name of the files with the results, without it the split and the time")
@@ -94,17 +93,11 @@ def build_parser()->argparse.ArgumentParser:
     tune_cmd.add_argument("--overlap",type=float,nargs="+",metavar="X",help="also slow")
     tune_cmd.add_argument("--tabular-rows",type=int,nargs="+",metavar="N",help="also slow")
     add_ways(tune_cmd)
-    compare_cmd=add("compare",run_compare,"read the results of eval and show which way of searching is better",config=False)
-    compare_cmd.add_argument("results",type=Path,help="the csv that eval saved")
-    compare_cmd.add_argument("--base",type=Path,default=None,help="an older csv of eval, to see what changed since then")
-    compare_cmd.add_argument("--metric",choices=list(METRICS),default="mrr",help="without it, mrr")
-    compare_cmd.add_argument("--by",choices=list(GROUPS),default="type",help="how to group the questions, without it by type")
-    failures_cmd=add("failures",run_failures,"read the results of eval and show where the right text was lost",config=False)
-    failures_cmd.add_argument("results",type=Path,help="the csv that eval saved")
-    failures_cmd.add_argument("--by",choices=list(GROUPS),default="type",help="how to group the questions, without it by type")
-    failures_cmd.add_argument("--list",action="store_true",default=False,help="also print which questions failed")
-    times_cmd=add("times",run_times,"read the results of eval and show how long every stage of the search takes",config=False)
-    times_cmd.add_argument("results",type=Path,help="the csv that eval saved")
+    report_cmd=add("report",run_report,"read the results of eval and write the report again, without searching",config=False)
+    report_cmd.add_argument("results",type=Path,help="the csv that eval saved")
+    report_cmd.add_argument("--base",type=Path,default=None,help="an older csv of eval, to see what changed since then")
+    report_cmd.add_argument("--metric",choices=list(METRICS),default=None,help="print only the comparison of this metric, without saving")
+    report_cmd.add_argument("--by",choices=list(GROUPS),default=None,help="print only the comparison and the failures of these groups, without saving")
     return parser
 
 def add_ways(cmd:argparse.ArgumentParser)->None:
@@ -416,7 +409,7 @@ def run_label(args:argparse.Namespace)->None:
     label_questions(docs,path,args.author)
 
 def run_eval(args:argparse.Namespace)->None:
-    from rag_fs.eval.report import print_summary
+    from rag_fs.eval.report import print_summary,save_report
     from rag_fs.eval.run import all_ways,answer_files,evaluate,grep_rows,load_questions,right_chunks,run_files,save_run
 
     config=args.config
@@ -452,11 +445,19 @@ def run_eval(args:argparse.Namespace)->None:
     files=answer_files(queries,docs)
     rows=[{**row,**files[row["qid"]]} for row in rows]
     notes=[f"alfa eval, {datetime.now():%Y-%m-%d %H:%M}",f"split {args.split}, {about}",f"device {device}",
+        f"recall looks at the first {retriever.config.pool_size} chunks",f"sizes: {sizes_line(config)}",
         f"sha256 of the questions {file_sha256(config.eval.queries)}",f"sha256 of the chunks {file_sha256(chunks_path(config))}"]
     path=save_run(rows,config,config.eval.results,name,notes)
     print_summary(rows,retriever.config.pool_size)
     print()
     print(f"saved in {path}")
+    print(f"report in {save_report(path)}")
+
+def sizes_line(config:Config)->str:
+    found=sizes(config)
+    parts=[f"{name} {'-' if size is None else human_readable_bytes(size)}" for name,size in found.items()]
+    total=sum(size or 0 for size in found.values())
+    return ", ".join(parts+[f"total {human_readable_bytes(total)}"])
 
 def run_tune(args:argparse.Namespace)->None:
     from rag_fs.eval.report import print_tuning
@@ -491,36 +492,20 @@ def run_tune(args:argparse.Namespace)->None:
     print()
     print(f"saved in {path}")
 
-def run_compare(args:argparse.Namespace)->None:
-    from rag_fs.eval.compare import join_runs,load_results,pair_to_base,pairs
-    from rag_fs.eval.report import print_comparison
+def run_report(args:argparse.Namespace)->None:
+    from rag_fs.eval.report import load_runs,print_comparison,print_failures,run_name,save_report
 
-    rows=load_results(args.results)
-    choose=pairs
-    if args.base is not None:
-        rows=join_runs(rows,load_results(args.base))
-        choose=pair_to_base
-        print(f"{args.results.name} minus {args.base.name}")
-    print_comparison(rows,args.metric,GROUPS[args.by],choose)
-
-def run_sizes(args:argparse.Namespace)->None:
-    total=0
-    for name,size in sizes(args.config).items():
-        print(f"{name:<16}{'-' if size is None else human_readable_bytes(size):>12}")
-        total+=size or 0
-    print(f"{'total':<16}{human_readable_bytes(total):>12}")
-
-def run_failures(args:argparse.Namespace)->None:
-    from rag_fs.eval.compare import load_results
-    from rag_fs.eval.report import print_failures
-
-    print_failures(load_results(args.results),GROUPS[args.by],args.list)
-
-def run_times(args:argparse.Namespace)->None:
-    from rag_fs.eval.compare import load_results
-    from rag_fs.eval.report import print_times
-
-    print_times(load_results(args.results))
+    if args.metric is None and args.by is None:
+        path=save_report(args.results,args.base)
+        print(path.read_text(encoding="utf-8"))
+        print(f"report in {path}")
+        return
+    rows,choose=load_runs(args.results,args.base)
+    print(run_name(args.results,args.base))
+    print_comparison(rows,args.metric or "mrr",GROUPS[args.by or "type"],choose)
+    if args.by is not None:
+        print()
+        print_failures(rows,GROUPS[args.by])
 
 def stats_line(name:str,stats:dict)->str:
     words=stats["words"]

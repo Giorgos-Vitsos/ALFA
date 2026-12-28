@@ -87,11 +87,11 @@ def test_what_is_saved(words, here, capsys):
     assert "tried 2/2 settings" in err
 
 
-# compare reads the file of eval; this one has many settings in it and would mix them
-def test_compare_does_not_read_it(words, here, capsys):
+# report reads the file of eval; this one has many settings in it and would mix them
+def test_report_does_not_read_it(words, here, capsys):
     run(capsys, "tune", words, *BM25, "--pool-size", 20)
     file, = (here / "out" / "results").glob("tune-*.csv")
-    assert "not a csv with results of alfa eval" in fails(capsys, "compare", file)
+    assert "not a csv with results of alfa eval" in fails(capsys, "report", file)
 
 
 # ---------- what stops it ----------

@@ -140,11 +140,11 @@ def summary(rows:list[dict])->list[dict]:
         })
     return lines
 
-def run_files(folder,name:str)->tuple[Path,Path]:#decides the location
-    return Path(folder)/f"{name}.csv",Path(folder)/f"{name}.yaml"
+def run_files(folder,name:str)->tuple[Path,Path,Path]:#decides the location
+    return Path(folder)/f"{name}.csv",Path(folder)/f"{name}.yaml",Path(folder)/f"{name}.txt"
 
 def save_run(rows:list[dict],config:Config,folder,name:str,notes:list[str])->Path:
-    csv_path,yaml_path=run_files(folder,name)
+    csv_path,yaml_path,_=run_files(folder,name)
     csv_path.parent.mkdir(parents=True,exist_ok=True)
     settings=json.loads(json.dumps(asdict(config),default=str))#everything becomes correct type
     with open(yaml_path,"x",encoding="utf-8") as f:#x for no overwrite

@@ -1,4 +1,4 @@
-# the tables that alfa eval, compare and tune print
+# the tables that alfa eval, report and tune print
 import re
 
 from helpers.evals import BM25, GREP, grep_row, HYBRID_R, row, timed, two_ways
@@ -35,7 +35,18 @@ def test_the_columns_of_the_table(capsys):
     assert first.split()[-2:] == ["0.500", "12345.6"] and grep.split() == ["grep", *["-"] * 6, "1.000", "1.000", "1.000", "-"]
 
 
-# ---------- alfa failures ----------
+# the longest names there are, in alfa report --base
+def test_the_columns_with_a_base(capsys):
+    rows = [row("1", way, ms_total=1.0) for way in (BM25, ("base hybrid", 1))]
+    print_summary(rows)
+    head, *lines = capsys.readouterr().out.splitlines()[2:5]
+    assert head.split()[0] == "recall" and len({len(line) for line in [head, *lines]}) == 1 and lines[1].startswith("base hybrid + rerank ")
+    print_times([timed("1", way, total=1.0) for way in (BM25, ("base hybrid", 1))])
+    lines = capsys.readouterr().out.splitlines()[2:5]
+    assert len({len(line) for line in lines}) == 1 and lines[2].split() == ["base", "hybrid+rerank", "total", "1.0", "1.0"]
+
+
+# ---------- the failures ----------
 
 LOW = dict(rr=0.0, pool_rank=8.0)
 NONE = dict(rr=0.0, recall=0)
@@ -67,7 +78,7 @@ def test_the_names_of_the_failures(capsys):
                      "bm25, not found: q4"]
 
 
-# ---------- alfa times ----------
+# ---------- the times ----------
 
 def test_the_table_of_times(capsys):
     print_times([timed("q1", BM25, bm25=1.26, total=2.0), timed("q1", HYBRID_R, bm25=2.0, rerank=1234.5, total=1300.0), timed("q1", GREP),
@@ -86,7 +97,7 @@ def test_the_times_of_one_question(capsys):
     assert "1 question," in capsys.readouterr().out
 
 
-# ---------- alfa compare ----------
+# ---------- the comparisons ----------
 
 def printed(capsys, rows, metric="mrr", column="evidence_type"):
     print_comparison(rows, metric, column)

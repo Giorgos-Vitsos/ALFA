@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from helpers.cli import cli, fails, loaded_after, MODELS2, run, setup
+from helpers.cli import chunks_file, cli, fails, index_file, loaded_after, MODELS2, run, setup
 from helpers.cli_evals import add_questions, BM25, GREP, nothing_saved, QUERIES, rows, TEXTS, WAYS, whole
 from helpers.models import FakeCrossEncoder, FakeSentenceTransformer
+from rag_fs.cli import human_readable_bytes
 from rag_fs.config import load_config
 from rag_fs.eval.label import load_queries
 from rag_fs.ingest.file_scanner import file_sha256
@@ -79,8 +80,8 @@ def test_grep_next_to_the_rest(evals, here, capsys):
     assert [(r["qid"], r["file_hit_1"], r["file_rr"], r["rr"], r["recall"], r["ms_total"], r["quality"]) for r in grep] == [
         (q, "1", "1.0", "", "", "", "clean") for q in ("q001", "q002")]
     path = here / "out" / "results" / "a.csv"
-    assert "2 questions" in run(capsys, "compare", path).out and "grep" not in run(capsys, "failures", path).out
-    slow = run(capsys, "times", path).out
+    text = path.with_suffix(".txt").read_text(encoding="utf-8")
+    slow = text.split("===== times =====")[1]
     assert "2 questions" in slow and "embed_query" in slow and "hybrid+rerank" in slow and "grep" not in slow
 
 
@@ -95,7 +96,7 @@ def test_bm25_is_light(words):
     assert loaded_after(["sentence_transformers", "torch", "rag_fs.ingest.pipeline"], code, words) == "[]"
 
 
-# what the files of the answers are like, for alfa failures and alfa compare --by quality
+# what the files of the answers are like, for alfa report --by quality
 def test_the_files_of_the_answers(words, here, capsys):
     path = here / "documents.jsonl"
     docs = [replace(doc, ext=".jpg", parse_status="ocr") if doc.file_path.name == "cat.txt" else doc for doc in load_jsonl(Document, path)]
@@ -103,7 +104,7 @@ def test_the_files_of_the_answers(words, here, capsys):
     run(capsys, "eval", words, *BM25, "--name", "a")
     found = rows(here)
     assert [(r["qid"], r["quality"], r["file_type"]) for r in found] == [("q001", "clean", ".txt"), ("q002", "flagged", ".jpg")]
-    out = run(capsys, "failures", here / "out" / "results" / "a.csv", "--by", "quality").out
+    out = run(capsys, "report", here / "out" / "results" / "a.csv", "--by", "quality").out
     assert "clean, 1 question " in out and "flagged, 1 question " in out
 
 
@@ -138,6 +139,41 @@ def test_a_line_for_every_way(evals, capsys):
 def test_the_real_pool_size_is_printed(here, capsys):
     out = run(capsys, "eval", make(here, capsys, models="", embed=False, retrieval="  pool_size: 12\n"), *BM25).out
     assert "recall@12" in out and "recall@30" not in out
+
+
+# the report is ready when eval ends, and alfa report makes the same one from the csv alone
+def test_the_report_of_eval(evals, here, capsys):
+    out = run(capsys, "eval", evals, "--name", "a").out
+    path = here / "out" / "results" / "a.txt"
+    text = path.read_text(encoding="utf-8")
+    assert out.splitlines()[-2:] == ["saved in out/results/a.csv", "report in out/results/a.txt"] and "=====" not in out
+    assert "split dev, 2 questions" in text and "device cpu" in text and "recall looks at the first 30 chunks" in text
+    path.unlink()
+    for used in ("documents.jsonl", "questions.jsonl"):
+        (here / used).unlink()
+    run(capsys, "report", here / "out" / "results" / "a.csv")
+    assert path.read_text(encoding="utf-8") == text
+
+
+# the numbers took long to make: a report that breaks must not lose them
+def test_a_broken_report_keeps_the_results(words, here, capsys, monkeypatch):
+    def broken(*_):
+        raise ValueError("a bug")
+    monkeypatch.setattr("rag_fs.eval.report.save_report", broken)
+    with pytest.raises(ValueError, match="a bug"):
+        cli("eval", words, *BM25, "--name", "a")
+    assert len(rows(here, "a")) == 2 and "saved in out/results/a.csv" in capsys.readouterr().out
+
+
+# how big the saved files were in this run; what is not there is - and not 0
+def test_the_sizes_are_kept(words, here, capsys):
+    run(capsys, "eval", words, *BM25, "--name", "a")
+    line, = [line for line in (here / "out" / "results" / "a.txt").read_text(encoding="utf-8").splitlines() if "sizes: " in line]
+    files = [here / "documents.jsonl", chunks_file(here), index_file(here)]
+    documents, chunks, index = [human_readable_bytes(file.stat().st_size) for file in files]
+    total = human_readable_bytes(sum(file.stat().st_size for file in files))
+    assert line.strip() == (f"sizes: documents {documents}, chunks {chunks}, index {index}, vectors -, ingest cache -, "
+                            f"vector cache -, total {total}")
 
 
 # questions are private and can be personal: only their number is written
@@ -222,6 +258,14 @@ def test_the_same_name_twice(words, here, capsys, monkeypatch):
     assert (here / "out" / "results" / "a.csv").read_bytes() == before
 
 
+# a report without its csv is still someone's report
+def test_a_report_with_this_name(words, here, capsys):
+    (here / "out" / "results").mkdir(parents=True)
+    (here / "out" / "results" / "a.txt").write_text("mine", encoding="utf-8")
+    assert "a.txt" in fails(capsys, "eval", words, *BM25, "--name", "a")
+    assert [(p.name, p.read_text(encoding="utf-8")) for p in (here / "out" / "results").iterdir()] == [("a.txt", "mine")]
+
+
 @pytest.mark.parametrize("name", ["", " ", ".", "..", "../a", "sub/a", "/tmp/a"])
 def test_a_name_is_not_a_path(words, here, capsys, name):
     assert "--name" in fails(capsys, "eval", words, *BM25, "--name", name)
@@ -230,7 +274,7 @@ def test_a_name_is_not_a_path(words, here, capsys, name):
 
 def test_a_dot_in_the_name(words, here, capsys):
     run(capsys, "eval", words, *BM25, "--name", "rrf0.5")
-    assert {p.name for p in (here / "out" / "results").iterdir()} == {"rrf0.5.csv", "rrf0.5.yaml"}
+    assert {p.name for p in (here / "out" / "results").iterdir()} == {"rrf0.5.csv", "rrf0.5.yaml", "rrf0.5.txt"}
 
 
 # ---------- it stops before it searches ----------

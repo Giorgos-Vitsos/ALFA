@@ -275,7 +275,7 @@ def test_every_timing_of_the_retriever_has_a_column():
     assert written == {name.removeprefix("ms_") for name in COLUMNS if name.startswith("ms_")}
 
 
-# ---------- the metrics and the groups of alfa compare ----------
+# ---------- the metrics and the groups of alfa report ----------
 
 def test_the_metrics_look_at_columns_of_the_csv():
     assert {column for column, _, _ in METRICS.values()} <= set(COLUMNS) and set(GROUPS.values()) <= set(COLUMNS) | set(FILE_COLUMNS)

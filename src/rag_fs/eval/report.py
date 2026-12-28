@@ -1,30 +1,94 @@
+import io
+from contextlib import redirect_stdout
+from pathlib import Path
 from statistics import mean
-from rag_fs.eval.compare import MIN_TOPICS,between,change,compare,failures,means,pairs,split_by,times
-from rag_fs.eval.rows import HIT_K,K,LOST,METRICS,pair_name,way_name,way_of
-from rag_fs.eval.run import summary
-from rag_fs.models import TYPES
+from rag_fs.eval.compare import MIN_TOPICS,between,change,compare,failures,join_runs,load_results,means,pair_to_base,pairs,split_by,times
+from rag_fs.eval.rows import GROUPS,HIT_K,K,LOST,METRICS,pair_name,way_name,way_of
+from rag_fs.eval.run import run_files,summary
+from rag_fs.models import TYPES,UserError,safe_path
 
-def print_summary(rows:list[dict],pool_size:int)->None:
+COMPARISONS=(("mrr","type"),("mrr","language"),("recall","type"),(f"hit@{K}","quality"),("file-mrr","type"))
+
+def load_runs(results:Path,base:Path|None=None)->tuple:
+    rows=load_results(results)
+    if base is None:
+        return rows,pairs
+    return join_runs(rows,load_results(base)),pair_to_base
+
+def run_name(results:Path,base:Path|None=None)->str:
+    return results.name if base is None else f"{results.name} minus {base.name}"
+
+def run_notes(results:Path)->list[str]:
+    path=results.with_suffix(".yaml")
+    if not path.is_file():
+        return []
+    lines=path.read_text(encoding="utf-8",errors="replace").splitlines()
+    return [line[2:] for line in lines if line.startswith("# ")]
+
+def save_report(results:Path,base:Path|None=None)->Path:
+    rows,choose=load_runs(results,base)
+    name=results.stem if base is None else f"{results.stem}-minus-{base.stem}"
+    path=run_files(results.parent,name)[-1]
+    if path==results:
+        raise UserError(f"{path} would be replaced by the report, rename it to .csv")
+    text=io.StringIO()
+    with redirect_stdout(text):
+        print(run_name(results,base))
+        for run in (results,base):
+            if run is not None:
+                print_notes(run)
+        print_report(rows,choose)
+    with safe_path(path) as temp:
+        temp.write_text(text.getvalue(),encoding="utf-8")
+    return path
+
+def print_notes(results:Path)->None:
+    notes=run_notes(results)
+    if notes:
+        print()
+        print(f"{results.name}:")
+        for note in notes:
+            print(f"    {note}")
+
+def print_title(text:str)->None:
+    print()
+    print()
+    print(f"===== {text} =====")
+
+def print_report(rows:list[dict],choose=pairs)->None:
+    print_title("averages")
+    print_summary(rows)
+    for metric,by in COMPARISONS:
+        print_title(f"{metric} by {by}")
+        print_comparison(rows,metric,GROUPS[by],choose)
+    print_title("failures by type")
+    print_failures(rows,GROUPS["type"],True)
+    print_title("failures by quality")
+    print_failures(rows,GROUPS["quality"])
+    print_title("times")
+    print_times(rows)
+
+def print_summary(rows:list[dict],pool_size:int|None=None)->None:
     print_table("all",rows,pool_size)
     for kind in TYPES:
         part=[row for row in rows if row["evidence_type"]==kind]
         if part:
             print_table(kind,part,pool_size)
 
-def print_table(title:str,rows:list[dict],pool_size:int)->None:
+def print_table(title:str,rows:list[dict],pool_size:int|None)->None:
     count=len({row["qid"] for row in rows})
     print()
     print(f"{title}, {count} question{'' if count==1 else 's'}")
-    names=[f"recall@{pool_size}","hit@1",f"hit@{K}",f"mrr@{K}","mrr if found",f"ndcg@{K}","file hit@1",f"file hit@{K}",f"file mrr@{K}","ms"]
+    names=["recall" if pool_size is None else f"recall@{pool_size}","hit@1",f"hit@{K}",f"mrr@{K}","mrr if found",f"ndcg@{K}","file hit@1",f"file hit@{K}",f"file mrr@{K}","ms"]
     widths=[max(len(name),6)+3 for name in names]
-    print(f"{'':<16}"+"".join(f"{name:>{width}}" for name,width in zip(names,widths)))
+    print(f"{'':<22}"+"".join(f"{name:>{width}}" for name,width in zip(names,widths)))
     for line in summary(rows):
         way=way_name(way_of(line)," + ")
         numbers=[]
         for key in ("recall","hit_1",HIT_K,"mrr","mrr_found","ndcg","file_hit_1",f"file_{HIT_K}","file_mrr"):
             numbers.append("-" if line[key] is None else f"{line[key]:.3f}")
         numbers.append("-" if line["ms"] is None else f"{line['ms']:.1f}")
-        print(f"{way:<16}"+"".join(f"{number:>{width}}" for number,width in zip(numbers,widths)))
+        print(f"{way:<22}"+"".join(f"{number:>{width}}" for number,width in zip(numbers,widths)))
 
 def show_number(number:float,metric:str,sign:bool=False)->str:
     digits=1 if metric=="ms" else 3
@@ -117,9 +181,9 @@ def print_times(rows:list[dict])->None:
     questions=count(rows,"qid")
     print(f"{questions} question{'' if questions==1 else 's'}, times in ms")
     print()
-    print(f"{'way':<16}{'stage':<14}{'median':>10}{'p95':>10}")
+    print(f"{'way':<20}{'stage':<14}{'median':>10}{'p95':>10}")
     for line in times(rows):
-        print(f"{way_name(line['way']):<16}{line['stage']:<14}{show_number(line['median'],'ms'):>10}{show_number(line['p95'],'ms'):>10}")
+        print(f"{way_name(line['way']):<20}{line['stage']:<14}{show_number(line['median'],'ms'):>10}{show_number(line['p95'],'ms'):>10}")
     print()
     print("p95: 95% of the searches were at least this fast")
 
